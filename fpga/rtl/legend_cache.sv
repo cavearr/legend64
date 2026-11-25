@@ -33,7 +33,13 @@ module legend_cache #(
     // The instruction port answers with 64 bits starting at the address, which is a 16-bit
     // boundary, instead of the aligned 32-bit word: a window for a core that takes two
     // instructions a cycle. The window stops at the end of the line: the places past it are zero.
-    parameter bit I_WIDE     = 1'b0
+    parameter bit I_WIDE     = 1'b0,
+    // The data port takes a second, linked access with the first (d2_*): a load or store in
+    // the same line, at byte d2_off of it, later in program order. Both read the line as it was
+    // (a second 64-bit select from the line the RAM gives); then the first's bytes are written,
+    // and the second's over them (a second byte lane into the line). d_rvalid answers if either
+    // is a read. Only the core's port has it; the device port is unchanged.
+    parameter bit D_LINK     = 1'b0
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -52,6 +58,12 @@ module legend_cache #(
     output logic        d_gnt,
     output logic        d_rvalid,
     output logic [63:0] d_rdata,
+    input  logic        d2_req,     // only with d_req; taken whenever d_gnt (if D_LINK)
+    input  logic        d2_we,
+    input  logic [5:0]  d2_off,
+    input  logic [63:0] d2_wdata,
+    input  logic [7:0]  d2_be,
+    output logic [63:0] d2_rdata,
 
     input  logic        e_req,
     input  logic        e_we,
@@ -87,6 +99,11 @@ module legend_cache #(
   logic [ADDR_BITS-1:0] i_pa, d_pa, fill_addr;
   logic [63:0]          d_pwd;
   logic [7:0]           d_pbe;
+  logic                 d2_pend, d2_pwe, d_anywr;
+  logic [5:0]           d2_poff;
+  logic [63:0]          d2_pwd;
+  logic [7:0]           d2_pbe;
+  assign d_anywr = d_pwe || (d2_pend && d2_pwe);
 
   logic [IW-1:0]  a_idx, b_idx;
   logic [63:0]    b_we;
@@ -107,21 +124,22 @@ module legend_cache #(
   assign d_hit    = d_pend && b_tag[15] && b_tag[TW-1:0] == tag(d_pa);
   assign i_miss   = i_pend && !i_hit;
   assign d_miss   = d_pend && !d_hit;
-  assign d_wr_hit = state == S_RUN && d_hit && d_pwe;
+  assign d_wr_hit = state == S_RUN && d_hit && d_anywr;
 
   assign i_gnt    = state == S_RUN && (!i_pend || i_hit);
   // the data-side slot is shared by the core's data port and the device port
-  assign slot_free = state == S_RUN && (!d_pend || (d_hit && !d_pwe));
+  assign slot_free = state == S_RUN && (!d_pend || (d_hit && !d_anywr));
   assign take_e    = e_req && prefer_e;
   assign d_gnt     = slot_free && !take_e;
   assign e_gnt     = slot_free && take_e;
   assign s_addr    = take_e ? e_addr : d_addr;
   assign i_rvalid  = state == S_RUN && i_hit;
-  assign d_rvalid  = state == S_RUN && d_hit && !d_pwe && !d_psrc;
+  assign d_rvalid  = state == S_RUN && d_hit && (!d_pwe || (d2_pend && !d2_pwe)) && !d_psrc;
   assign e_rvalid  = state == S_RUN && d_hit && !d_pwe && d_psrc;
   assign e_rdata   = d_rdata;
   assign i_rdata  = I_WIDE ? 64'(a_line >> {i_pa[5:1], 4'b0}) : {32'b0, a_line[{i_pa[5:2], 5'b0}+:32]};
   assign d_rdata  = b_line[{d_pa[5:3], 6'b0}+:64];
+  assign d2_rdata = D_LINK ? b_line[{d2_poff[5:3], 6'b0}+:64] : 64'h0;
 
   // memory handshake. The synchroniser and the request level are not reset: the other side
   // knows the level it last saw, and a reset of this side alone must not look like a request.
@@ -150,7 +168,13 @@ module legend_cache #(
         if (!i_gnt) a_idx = idx(i_pa);
         if (d_wr_hit) begin
           b_idx = idx(d_pa);
-          b_we  = 64'(d_pbe) << {d_pa[5:3], 3'b0};
+          b_we  = d_pwe ? 64'(d_pbe) << {d_pa[5:3], 3'b0} : 64'h0;
+          // the linked store's bytes, over the first's where both write the same ones
+          if (d2_pend && d2_pwe) begin
+            b_we = b_we | (64'(d2_pbe) << {d2_poff[5:3], 3'b0});
+            for (int b = 0; b < 8; b++)
+              if (d2_pbe[b]) b_wline[{d2_poff[5:3], 3'(b), 3'b0}+:8] = d2_pwd[8*b+:8];
+          end
           t_we  = 2'b11;
         end else if (!slot_free) b_idx = idx(d_pa);
       end
@@ -180,6 +204,7 @@ module legend_cache #(
       prefer_e <= 1'b1;
       // the pending requests' details and the line being replaced: loaded before they are used
       i_pa <= '0; d_pa <= '0; d_psrc <= 1'b0; d_pwe <= 1'b0; d_pwd <= '0; d_pbe <= '0;
+      d2_pend <= 1'b0; d2_pwe <= 1'b0; d2_poff <= '0; d2_pwd <= '0; d2_pbe <= '0;
       fill_addr <= '0; v_line <= '0; v_tag <= '0;
     end else begin
       unique case (state)
@@ -190,6 +215,8 @@ module legend_cache #(
           if (slot_free && (d_req || e_req)) begin
             d_pend <= 1'b1; d_psrc <= take_e; d_pa <= s_addr;
             d_pwe <= take_e ? e_we : d_we; d_pwd <= take_e ? e_wdata : d_wdata; d_pbe <= take_e ? e_be : d_be;
+            d2_pend <= D_LINK && !take_e && d_req && d2_req;
+            d2_pwe <= d2_we; d2_poff <= d2_off; d2_pwd <= d2_wdata; d2_pbe <= d2_be;
           end
           // the device goes first unless it has just been served while the core waited
           if (slot_free) prefer_e <= !(take_e && d_req);

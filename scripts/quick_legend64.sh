@@ -6,7 +6,7 @@
 # the dual-issue build. usage: quick_legend64.sh [more -G options for the dual build]
 cd "$(dirname "$0")/.."
 (bash scripts/build_legend64.sh & DUAL=1 G="$*" bash scripts/build_legend64.sh & wait) 2>&1 | head -30
-one() { r=$($SIM +hex=$1 +tohost=$(cat ${1%.hex}.tohost) +quiet +max_cycles=5000000 "${@:2}" 2>&1 | grep '@@ exit\|@@ timeout'); echo "$(basename $1 .hex) $r"; }
+one() { r=$($SIM +hex=$1 +tohost=$(cat ${1%.hex}.tohost) +quiet +max_cycles=5000000 "${@:2}" 2>&1 | grep "@@ exit\|@@ timeout" | sed "s/ pairs=.*//"); echo "$(basename $1 .hex) $r"; }
 export -f one
 mkdir -p build/reg/q
 export SIM=./build/sim/legend64; ls build/sw/rv64/isa/*.hex | xargs -P 8 -I{} bash -c "one {}" | sort > build/reg/q/isa0.txt

@@ -116,7 +116,10 @@ module legend64 #(
     parameter bit          DUAL_ISSUE = 1'b0,
     // With dual issue: a second instruction that reads what the first writes goes with it and
     // is executed one stage later (see "late ALU" below). 0: such pairs go one at a time.
-    parameter bit          LATE_ALU   = 1'b1
+    parameter bit          LATE_ALU   = 1'b1,
+    // With dual issue: two loads or stores in the same 64-byte line go together through the one
+    // data port (dmem2_*, see "linked access" below). 0: one memory access per pair.
+    parameter bit          LINKED_MEM = 1'b1
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -140,6 +143,18 @@ module legend64 #(
     input  logic        dmem_gnt,
     input  logic        dmem_rvalid,
     input  logic [63:0] dmem_rdata,
+    // Dual issue, linked access: a second load or store in the 64-byte line of dmem_addr, at
+    // byte dmem2_off of it, requested with the first (dmem2_req only with dmem_req) and later
+    // in program order: a memory that takes it (dmem2_gnt with dmem_gnt; it need not) reads for
+    // both before it writes for either, and writes the second over the first. Read data comes
+    // with the same dmem_rvalid, which there is if either is a read.
+    output logic        dmem2_req,
+    output logic        dmem2_we,
+    output logic [5:0]  dmem2_off,
+    output logic [63:0] dmem2_wdata,
+    output logic [7:0]  dmem2_be,
+    input  logic        dmem2_gnt,
+    input  logic [63:0] dmem2_rdata,
 
     input  logic        irq_m_ext,
     input  logic        irq_m_timer,
@@ -211,8 +226,10 @@ module legend64 #(
   logic [31:0] m_insn;
   logic [2:0]  m_f3, m_off;
 
-  // the second instruction of a pair in M; m_ldb: the load in M is that one, not the first
-  logic        m2_valid, m2_wen, m_ldb;
+  // the second instruction of a pair in M. m_la, m_ldb: the first, the second is a load;
+  // m2_sec: the second's data comes on the linked lane (dmem2_rdata), extracted by m2_f3, m2_off
+  logic        m2_valid, m2_wen, m_la, m_ldb, m2_sec;
+  logic [2:0]  m2_f3, m2_off;
   logic [4:0]  m2_rd;
   logic [63:0] m2_val, m2_pc;
   logic [31:0] m2_insn;
@@ -342,7 +359,7 @@ module legend64 #(
   logic [63:0] rf_a1, rf_a2, rf_b1, rf_b2;
   assign rf_a1 = (DUAL_ISSUE && rf_lvt[rs1]) ? regs_b[rs1] : regs[rs1];
   assign rf_a2 = (DUAL_ISSUE && rf_lvt[rs2]) ? regs_b[rs2] : regs[rs2];
-  assign m_fwd_x = m_valid && m_wen && !(m_load && !m_ldb) && !m_late;
+  assign m_fwd_x = m_valid && m_wen && !m_la && !m_late;
   assign m_fwd_f = m_valid && m_fwen && !m_load;
   assign m2_fwd  = m2_valid && m2_wen && !m_ldb && !m2_late;
   assign rs1v = rs1 == 5'd0 ? 64'd0 : (m2_fwd && m2_rd == rs1) ? m2_val : (m_fwd_x && m_rd == rs1) ? m_val : rf_a1;
@@ -351,7 +368,7 @@ module legend64 #(
   assign fb = (m_fwd_f && m_rd == rs2) ? m_val : fregs[rs2];
   assign fc = (m_fwd_f && m_rd == rs3) ? m_val : fregs[rs3];
   // a load still in M has no value to bypass: wait for it to reach the register file
-  assign m_lda   = m_valid && m_load && !m_ldb && (m_wen || m_fwen);
+  assign m_lda   = m_valid && m_la && (m_wen || m_fwen);
   assign m_ldb_w = m2_valid && m_ldb && m2_wen;
   // nor has an instruction that M's late ALU is executing
   logic a_use1, a_use2, a_use3, m_lw, m2_lw;
@@ -372,15 +389,16 @@ module legend64 #(
   // cycle. An ALU operation or a conditional branch that needs one therefore does not wait in
   // X: it goes on to M as a late instruction with its operands registered (l_a, l_b) and is
   // executed there, by the late ALU, one stage later. M holds at most one late instruction.
-  function automatic logic [1:0] m_kind(input logic [4:0] r);   // {a load's data, the late ALU's result}
-    if (m2_valid && m2_wen && m2_rd == r)    return {m_ldb, m2_late};
-    else if (m_valid && m_wen && m_rd == r)  return {m_load && !m_ldb, m_late};
-    else                                     return 2'b00;
+  // {a load's data on the linked lane, a load's data, the late ALU's result}
+  function automatic logic [2:0] m_kind(input logic [4:0] r);
+    if (m2_valid && m2_wen && m2_rd == r)    return {m_ldb && m2_sec, m_ldb && !m2_sec, m2_late};
+    else if (m_valid && m_wen && m_rd == r)  return {1'b0, m_la, m_late};
+    else                                     return 3'b000;
   endfunction
-  logic [1:0] a_k1, a_k2;
+  logic [2:0] a_k1, a_k2;
   logic       a_latable, a_late;
-  assign a_k1 = a_use1 ? m_kind(rs1) : 2'b00;
-  assign a_k2 = a_use2 ? m_kind(rs2) : 2'b00;
+  assign a_k1 = a_use1 ? m_kind(rs1) : 3'b000;
+  assign a_k2 = a_use2 ? m_kind(rs2) : 3'b000;
   assign a_latable = DUAL_ISSUE && LATE_ALU && ir_flt == 2'd0 && legal && (is_alu || op_branch);
   assign a_late    = a_latable && (|a_k1 || |a_k2);
   assign x_hazard  = !a_latable && x_hazard_raw;
@@ -908,7 +926,7 @@ module legend64 #(
                            (b_f7 == 7'b0100000 && (b_f3 == 3'b000 || b_f3 == 3'b101));
     end
   end
-  logic b_mem, b_wen, b_use1, b_use2, a_kind, a_ctl, a_mem, b_dep, pair_static;
+  logic b_mem, b_wen, b_use1, b_use2, a_kind, a_ctl, a_mem, b_dep, pair_static, b_link;
   assign b_mem  = b_load || b_store;
   assign b_wen  = b_rd != 5'd0 && !(b_branch || b_store);
   assign b_use1 = !(b_lui || b_auipc || b_jal);
@@ -924,16 +942,16 @@ module legend64 #(
   // sits in M beside the branch, and if the branch was mispredicted it is dropped there
   // (m2_kill) before it has written its register.
   logic       dep_a1, dep_a2, b_latable, b_late;
-  logic [1:0] b_k1, b_k2;
+  logic [2:0] b_k1, b_k2;
   assign dep_a1 = x_wen && b_use1 && rd == b_rs1;
   assign dep_a2 = x_wen && b_use2 && rd == b_rs2;
-  assign b_k1   = (b_use1 && !dep_a1) ? m_kind(b_rs1) : 2'b00;
-  assign b_k2   = (b_use2 && !dep_a2) ? m_kind(b_rs2) : 2'b00;
+  assign b_k1   = (b_use1 && !dep_a1) ? m_kind(b_rs1) : 3'b000;
+  assign b_k2   = (b_use2 && !dep_a2) ? m_kind(b_rs2) : 3'b000;
   assign b_dep  = dep_a1 || dep_a2;
   assign b_latable = LATE_ALU && (b_opimm || b_opimm32 || b_op || b_op32 || b_branch);
   assign b_late = b_latable && (dep_a1 || dep_a2 || |b_k1 || |b_k2);
   assign pair_static = DUAL_ISSUE && jr_valid && jr_flt == 2'd0 && b_kind && a_kind &&
-                       !(a_mem && b_mem) && !(op_jalr && b_mem) && !(op_branch && b_branch && !b_late) &&
+                       !(a_mem && b_mem && !b_link) && !(op_jalr && b_mem) && !(op_branch && b_branch && !b_late) &&
                        (!b_dep || (b_latable && !op_load)) &&
                        !(a_late && (b_late || (op_branch && b_mem)));
 
@@ -989,9 +1007,30 @@ module legend64 #(
   logic a_brmis;
   assign a_brmis = op_branch && (a_late || br_taken != ir_ptk);
   assign b_msel = DUAL_ISSUE && jr_valid && b_mem && !x_mem_any;
-  assign b_req  = pair_static && b_mem && !b_hazard && b_mem_ok && !ptw_busy && x_done_nm && !a_brmis;
+  assign b_req  = pair_static && b_mem && !a_mem && !b_hazard && b_mem_ok && !ptw_busy && x_done_nm && !a_brmis;
+
+  // Linked access: A and B are both integer loads or stores and B's bytes are in the 64-byte
+  // line of A's. Then B's access goes out with A's (dmem2_*), and if the memory takes both, B
+  // completes with A. "The same line" is decided without the two full addresses: the same
+  // base register, neither offset carrying into the page number (so both are in the base's
+  // page, and A's translation is B's), and the same bits 11:6 of the two twelve-bit sums. B is
+  // still checked against its own TLB lookup, for its own kind of access. Supported: load+load,
+  // load+store, store+store (B's bytes land over A's), and store+load unless both are in the
+  // same eight bytes - a load that might read what the store beside it writes goes a cycle later.
+  logic b2_req;
+  assign b_link = LINKED_MEM && a_mem && b_mem && rs1 == b_rs1 && !d_cross && !b_cross &&
+                  ea_low[11:6] == b_ea_low[11:6] && !(op_store && b_load && ea_low[5:3] == b_ea_low[5:3]);
+  assign b2_req = pair_static && b_link && !b_hazard && b_mem_ok && (x_rd_req || x_wr_req);
+  assign dmem2_req   = b2_req;
+  assign dmem2_we    = b_store;
+  assign dmem2_off   = b_ea[5:0];
+  assign dmem2_wdata = b_rs2v << {b_ea[2:0], 3'b000};
+  assign dmem2_be    = b_store ? b_mask << b_ea[2:0] : 8'h00;
+
   assign b_go   = pair_static && !b_hazard &&
-                  (b_mem ? (b_req && dmem_gnt) : ((b_late || !b_mis) && x_done && !x_redirect));
+                  (!b_mem ? ((b_late || !b_mis) && x_done && !x_redirect)
+                   : a_mem ? (b2_req && dmem_gnt && dmem2_gnt)
+                           : (b_req && dmem_gnt));
 
   // value and destination handed to M
   logic        x_wen, x_fwen, x_is_load;
@@ -1014,7 +1053,20 @@ module legend64 #(
   end
 
   // ------------------------------------------------------------------ M: load data
-  logic [63:0] ld_shift, ld_data, m_wdata;
+  logic [63:0] ld_shift, ld_data, m_wdata, ld2_shift, ld2_data;
+  // the linked lane's load data
+  assign ld2_shift = dmem2_rdata >> {m2_off, 3'b000};
+  always_comb begin
+    unique case (m2_f3)
+      3'b000: ld2_data = {{56{ld2_shift[7]}}, ld2_shift[7:0]};
+      3'b001: ld2_data = {{48{ld2_shift[15]}}, ld2_shift[15:0]};
+      3'b010: ld2_data = {{32{ld2_shift[31]}}, ld2_shift[31:0]};
+      3'b100: ld2_data = {56'b0, ld2_shift[7:0]};
+      3'b101: ld2_data = {48'b0, ld2_shift[15:0]};
+      3'b110: ld2_data = {32'b0, ld2_shift[31:0]};
+      default: ld2_data = ld2_shift;
+    endcase
+  end
   logic        m_done;
   assign ld_shift = dmem_rdata >> {m_off, 3'b000};
   always_comb begin
@@ -1030,8 +1082,8 @@ module legend64 #(
   end
   logic [63:0] m2_wdata;
   logic        m_shadow;
-  assign m_wdata  = (m_load && !m_ldb) ? ld_data : m_late ? late_out : m_val;
-  assign m2_wdata = m_ldb ? ld_data : m2_late ? late_out : m2_val;
+  assign m_wdata  = m_la ? ld_data : m_late ? late_out : m_val;
+  assign m2_wdata = m_ldb ? (m2_sec ? ld2_data : ld_data) : m2_late ? late_out : m2_val;
   assign m_done   = m_valid && m_free;
   // both of a pair write the same register: the second one's value is the register's
   assign m_shadow = m2_valid && m2_wen && m2_rd == m_rd;
@@ -1375,6 +1427,7 @@ module legend64 #(
       ir_ptk <= 1'b0; s_ptk <= 1'b0;
       jr <= '0; jr_raw <= '0; jr_c <= 1'b0; jr_flt <= '0; jr_pc <= '0; jr_pnpc <= '0; jr_ptk <= 1'b0;
       t_ir <= '0; t_raw <= '0; t_c <= 1'b0; t_flt <= '0; t_pc <= '0; t_pnpc <= '0; t_ptk <= 1'b0;
+      m_la <= 1'b0; m2_sec <= 1'b0; m2_f3 <= '0; m2_off <= '0;
       m2_valid <= 1'b0; m2_wen <= 1'b0; m_ldb <= 1'b0; m2_rd <= '0; m2_val <= '0; m2_pc <= '0; m2_insn <= '0;
       m_late <= 1'b0; m2_late <= 1'b0; m_lbr <= 1'b0; l_ptk <= 1'b0; l_ctr <= '0; l_bidx <= '0; l_ir <= '0;
       l_a <= '0; l_b <= '0; l_alt <= '0;
@@ -1545,6 +1598,10 @@ module legend64 #(
         m2_valid <= b_go;
         m2_wen   <= b_go && b_wen;
         m_ldb    <= b_go && b_load;
+        m_la     <= x_done && x_state == X_IDLE && x_is_load;
+        m2_sec   <= a_mem;
+        m2_f3    <= b_f3;
+        m2_off   <= b_ea[2:0];
         m_late   <= x_done && a_late;
         m2_late  <= b_go && b_late;
         m_lbr    <= (x_done && a_late && op_branch) || (b_go && b_late && b_branch);
@@ -1556,16 +1613,16 @@ module legend64 #(
           l_ctr  <= bht_cur;
           l_bidx <= bht_idx;
           l_alt  <= ir_ptk ? pc_next : pc_target;
-          l_a    <= a_k1[0] ? late_out : a_k1[1] ? ld_data : rs1v;
-          l_b    <= a_k2[0] ? late_out : a_k2[1] ? ld_data : rs2v;
+          l_a    <= a_k1[0] ? late_out : a_k1[2] ? ld2_data : a_k1[1] ? ld_data : rs1v;
+          l_b    <= a_k2[0] ? late_out : a_k2[2] ? ld2_data : a_k2[1] ? ld_data : rs2v;
         end else begin
           l_ir   <= jr;
           l_ptk  <= jr_ptk;
           l_ctr  <= bht_cur_b;
           l_bidx <= bht_idx_b;
           l_alt  <= b_alt;
-          l_a    <= dep_a1 ? x_val : b_k1[0] ? late_out : b_k1[1] ? ld_data : b_rs1v;
-          l_b    <= dep_a2 ? x_val : b_k2[0] ? late_out : b_k2[1] ? ld_data : b_rs2v;
+          l_a    <= dep_a1 ? x_val : b_k1[0] ? late_out : b_k1[2] ? ld2_data : b_k1[1] ? ld_data : b_rs1v;
+          l_b    <= dep_a2 ? x_val : b_k2[0] ? late_out : b_k2[2] ? ld2_data : b_k2[1] ? ld_data : b_rs2v;
         end
         m2_rd    <= b_rd;
         m2_val   <= b_val;

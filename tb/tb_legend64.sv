@@ -10,7 +10,8 @@
 
 module tb #(
     parameter bit DUAL_ISSUE = 1'b0,
-    parameter bit LATE_ALU   = 1'b1
+    parameter bit LATE_ALU   = 1'b1,
+    parameter bit LINKED_MEM = 1'b1
 );
   logic clk = 0, rst_n = 0;
   always #5 clk = ~clk;
@@ -19,6 +20,10 @@ module tb #(
   logic [63:0] imem_addr, dmem_addr, dmem_wdata, dmem_rdata;
   logic [63:0] imem_rdata;
   logic        imem_short;
+  logic        dmem2_req, dmem2_we, dmem2_gnt, d2_ok = 1;
+  logic [5:0]  dmem2_off;
+  logic [63:0] dmem2_wdata, dmem2_rdata, d2_addr, d_rd1, d_rd2;
+  logic [7:0]  dmem2_be;
   logic [7:0]  dmem_be;
   logic        tr_valid, tr_wen, tr_fwen, tr2_valid, tr2_wen;
   logic [63:0] tr_pc, tr_wdata, tr2_pc, tr2_wdata;
@@ -33,10 +38,11 @@ module tb #(
   logic        sext = 0;
   logic [31:0] sext_cnt = 0;
 
-  legend64 #(.DUAL_ISSUE(DUAL_ISSUE), .LATE_ALU(LATE_ALU)) uut (
+  legend64 #(.DUAL_ISSUE(DUAL_ISSUE), .LATE_ALU(LATE_ALU), .LINKED_MEM(LINKED_MEM)) uut (
       .clk, .rst_n,
       .imem_req, .imem_addr, .imem_gnt, .imem_rvalid, .imem_rdata, .imem_short,
       .dmem_req, .dmem_we, .dmem_addr, .dmem_wdata, .dmem_be, .dmem_gnt, .dmem_rvalid, .dmem_rdata,
+      .dmem2_req, .dmem2_we, .dmem2_off, .dmem2_wdata, .dmem2_be, .dmem2_gnt, .dmem2_rdata,
       .irq_m_ext(1'b0), .irq_m_timer(mtime >= mtimecmp), .irq_m_soft(msip), .irq_s_ext(sext), .time_i(mtime),
       .tr_valid, .tr_pc, .tr_insn, .tr_wen, .tr_fwen, .tr_rd, .tr_wdata,
       .tr2_valid, .tr2_pc, .tr2_insn, .tr2_wen, .tr2_rd, .tr2_wdata,
@@ -45,8 +51,8 @@ module tb #(
 
   localparam int AW = 21;  // 64-bit words
   logic [63:0] memory[1 << AW];
-  longint cycles = 0, retired = 0, pairs = 0, max_cycles = 500_000_000;
-  bit jitter, quiet, ishort;
+  longint cycles = 0, retired = 0, pairs = 0, links = 0, max_cycles = 500_000_000;
+  bit jitter, quiet, ishort, nolink;
   int ilat = 0, dlat = 0;
   int trace_fd = 0;
   string hex, trace_file;
@@ -81,7 +87,7 @@ module tb #(
   endfunction
 
   task automatic finish_sim(input logic [63:0] code, input string why);
-    if (DUAL_ISSUE) $display("\n@@ %s code=%0d cycles=%0d instret=%0d pairs=%0d", why, code, cycles, retired, pairs);
+    if (DUAL_ISSUE) $display("\n@@ %s code=%0d cycles=%0d instret=%0d pairs=%0d linked=%0d", why, code, cycles, retired, pairs, links);
     else            $display("\n@@ %s code=%0d cycles=%0d instret=%0d", why, code, cycles, retired);
     if (trace_fd != 0) $fclose(trace_fd);
     $finish;
@@ -112,6 +118,7 @@ module tb #(
     $readmemh(hex, memory);
     jitter = $test$plusargs("jitter");
     ishort = $test$plusargs("ishort");
+    nolink = $test$plusargs("nolink");
     void'($value$plusargs("ilat=%d", ilat));
     void'($value$plusargs("dlat=%d", dlat));
     quiet  = $test$plusargs("quiet");
@@ -128,6 +135,10 @@ module tb #(
   logic [63:0] i_addr, d_addr;
   assign imem_gnt = i_gnt_q;
   assign dmem_gnt = d_gnt_q;
+  // The linked second access is taken for the RAM only, never for a device; with +nolink never,
+  // and with +jitter only some of the time.
+  assign dmem2_gnt = d_gnt_q && d2_ok && !nolink && in_ram(dmem_addr);
+  assign d2_addr   = {dmem_addr[63:6], dmem2_off};
 
   always @(posedge clk) begin
     int d;
@@ -136,6 +147,7 @@ module tb #(
     if (sext_cnt != 0) begin sext_cnt <= sext_cnt - 1; if (sext_cnt == 1) sext <= 1'b1; end
     i_gnt_q <= jitter ? ($urandom_range(0, 3) != 0) : 1'b1;
     d_gnt_q <= jitter ? ($urandom_range(0, 3) != 0) : 1'b1;
+    d2_ok   <= jitter ? ($urandom_range(0, 3) != 0) : 1'b1;
 
     imem_rvalid <= 0;
     if (i_pend) begin
@@ -157,18 +169,25 @@ module tb #(
     dmem_rvalid <= 0;
     if (d_pend) begin
       if (d_cnt == 0) begin
-        dmem_rvalid <= 1; d_pend <= 0; dmem_rdata <= rd_word(d_addr);
+        dmem_rvalid <= 1; d_pend <= 0; dmem_rdata <= d_rd1; dmem2_rdata <= d_rd2;
       end else d_cnt <= d_cnt - 1;
     end
     if (rst_n && dmem_req && dmem_gnt) begin
-      if (dmem_we) begin
-        wr_word(dmem_addr, dmem_wdata, dmem_be);
-      end else begin
+      automatic logic two = dmem2_req && dmem2_gnt;
+      automatic logic [63:0] r1, r2;
+      // both reads see the memory as it was; then the first's write, then the second's
+      r1 = rd_word(dmem_addr);
+      r2 = two ? rd_word(d2_addr) : {$urandom, $urandom};
+      if (dmem_we) wr_word(dmem_addr, dmem_wdata, dmem_be);
+      if (two && dmem2_we) wr_word(d2_addr, dmem2_wdata, dmem2_be);
+      if (two) links <= links + 1;
+      if (!dmem_we || (two && !dmem2_we)) begin
         d = jitter ? $urandom_range(0, 2) : dlat;
+        if (dmem_we) r1 = {$urandom, $urandom};
         if (d == 0) begin
-          dmem_rvalid <= 1; dmem_rdata <= rd_word(dmem_addr);
+          dmem_rvalid <= 1; dmem_rdata <= r1; dmem2_rdata <= r2;
         end else begin
-          d_pend <= 1; d_cnt <= 2'(d - 1); d_addr <= dmem_addr;
+          d_pend <= 1; d_cnt <= 2'(d - 1); d_rd1 <= r1; d_rd2 <= r2;
         end
       end
     end

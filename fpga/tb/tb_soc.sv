@@ -7,7 +7,9 @@
 // packet path: MAC stream -> FIFO -> DMA through the cache's device port -> software -> back.
 `timescale 1ns / 1ps
 module tb #(
-    parameter bit DUAL_ISSUE = 1'b0   // -GDUAL_ISSUE=1: the dual-issue core
+    parameter bit DUAL_ISSUE = 1'b0,  // -GDUAL_ISSUE=1: the dual-issue core
+    parameter bit LATE_ALU   = 1'b1,
+    parameter bit LINKED_MEM = 1'b1
 );
   logic clk = 0, mac_clk = 0, rst = 1;
   always #10 clk = ~clk;        // 50 MHz
@@ -21,7 +23,7 @@ module tb #(
   bit self_test;
 
   legend64_soc #(.CLK_HZ(50_000_000), .BAUD(3_000_000), .BUILD_ID(32'h51a0_0002),
-                .DUAL_ISSUE(DUAL_ISSUE), .BOOT_HEX("build/fpga/boot_sim.hex")) dut (
+                .DUAL_ISSUE(DUAL_ISSUE), .LATE_ALU(LATE_ALU), .LINKED_MEM(LINKED_MEM), .BOOT_HEX("build/fpga/boot_sim.hex")) dut (
       .clk, .rst, .ddr_ready(1'b1), .ddr_soft(1'b0),
       .dcsr_req(), .dcsr_we(), .dcsr_addr(), .dcsr_wdata(), .dcsr_ack(1'b0), .dcsr_rdata(32'h0),
       .mem_req, .mem_we, .mem_addr, .mem_wdata, .mem_ack, .mem_rdata,

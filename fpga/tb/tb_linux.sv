@@ -21,7 +21,9 @@
 //              trip), so the sender runs ahead of its acknowledgements and sends in bursts
 `timescale 1ns / 1ps
 module tb #(
-    parameter bit DUAL_ISSUE = 1'b0   // -GDUAL_ISSUE=1: the dual-issue core
+    parameter bit DUAL_ISSUE = 1'b0,  // -GDUAL_ISSUE=1: the dual-issue core
+    parameter bit LATE_ALU   = 1'b1,
+    parameter bit LINKED_MEM = 1'b1
 );
   logic clk = 0, rst = 1;
   always #10 clk = ~clk;
@@ -38,7 +40,7 @@ module tb #(
   localparam int unsigned SIM_CLK_HZ = 50_000_000;
   localparam int unsigned SIM_BAUD   = 115_200;      // as on the board: transmit timing matters to the driver
   legend64_soc #(.CLK_HZ(SIM_CLK_HZ), .BAUD(SIM_BAUD), .BUILD_ID(32'h51a0_0003),
-                .DUAL_ISSUE(DUAL_ISSUE), .BOOT_HEX("build/fpga/boot_linuxsim.hex")) dut (
+                .DUAL_ISSUE(DUAL_ISSUE), .LATE_ALU(LATE_ALU), .LINKED_MEM(LINKED_MEM), .BOOT_HEX("build/fpga/boot_linuxsim.hex")) dut (
       .clk, .rst, .ddr_ready(1'b1), .ddr_soft(1'b0),
       .dcsr_req(), .dcsr_we(), .dcsr_addr(), .dcsr_wdata(), .dcsr_ack(1'b0), .dcsr_rdata(32'h0),
       .mem_req, .mem_we, .mem_addr, .mem_wdata, .mem_ack, .mem_rdata,
@@ -286,6 +288,55 @@ module tb #(
       uart_rx <= 0; repeat (BIT) @(posedge clk);
       for (int b = 0; b < 8; b++) begin uart_rx <= ch[b]; repeat (BIT) @(posedge clk); end
       uart_rx <= 1; repeat (BIT * 40) @(posedge clk);
+    end
+  end
+
+  // ---------------------------------------------------------------- bare programs
+  // +tohost=<hex address>: a store to it with bit 0 set ends the run (as riscv-tests do);
+  // +trace=<file>: every retired instruction and trap from the entry at 0x8000_0000 on, in the
+  // format of tb/tb_legend64.sv, so that scripts/lockstep_qemu.py can follow a program run here,
+  // through the cache (scripts/soc_run.sh).
+  logic [63:0] tohost_addr = '1;
+  int          trace_fd = 0;
+  string       trace_file;
+  bit          tracing = 0, trap_pending = 0;
+  logic [63:0] pend_cause, pend_epc, pend_tval;
+  initial begin
+    void'($value$plusargs("tohost=%h", tohost_addr));
+    if ($value$plusargs("trace=%s", trace_file)) trace_fd = $fopen(trace_file, "w");
+  end
+  task automatic exit_sim(input logic [63:0] code);
+    $display("\n@@ exit code=%0d cycles=%0d instret=%0d", code, cycles, dut.u_core.minstret);
+    if (trace_fd != 0) $fclose(trace_fd);
+    $finish;
+  endtask
+  always @(posedge clk) begin
+    if (dut.dmem_req && dut.dmem_gnt) begin
+      if (dut.dmem_we && dut.dmem_addr[63:3] == tohost_addr[63:3] && dut.dmem_be[0] && dut.dmem_wdata[0])
+        exit_sim(dut.dmem_wdata >> 1);
+      if (dut.dmem2_req && dut.dmem2_gnt && dut.dmem2_we && {dut.dmem_addr[63:6], dut.dmem2_off[5:3]} == tohost_addr[63:3] &&
+          dut.dmem2_be[0] && dut.dmem2_wdata[0])
+        exit_sim(dut.dmem2_wdata >> 1);
+    end
+    if (dut.u_core.tr_valid) begin
+      if (dut.u_core.tr_pc == 64'h8000_0000) tracing = 1;
+      if (trace_fd != 0 && tracing) begin
+        if (dut.u_core.tr_wen)       $fwrite(trace_fd, "%016x %08x x%0d %016x\n", dut.u_core.tr_pc, dut.u_core.tr_insn, dut.u_core.tr_rd, dut.u_core.tr_wdata);
+        else if (dut.u_core.tr_fwen) $fwrite(trace_fd, "%016x %08x f%0d %016x\n", dut.u_core.tr_pc, dut.u_core.tr_insn, dut.u_core.tr_rd, dut.u_core.tr_wdata);
+        else                         $fwrite(trace_fd, "%016x %08x\n", dut.u_core.tr_pc, dut.u_core.tr_insn);
+        if (dut.u_core.tr2_valid) begin
+          if (dut.u_core.tr2_wen) $fwrite(trace_fd, "%016x %08x x%0d %016x\n", dut.u_core.tr2_pc, dut.u_core.tr2_insn, dut.u_core.tr2_rd, dut.u_core.tr2_wdata);
+          else                    $fwrite(trace_fd, "%016x %08x\n", dut.u_core.tr2_pc, dut.u_core.tr2_insn);
+        end
+        if (trap_pending) $fwrite(trace_fd, "T %016x %016x %016x\n", pend_epc, pend_cause, pend_tval);
+      end
+      trap_pending = 0;
+    end
+    if (dut.u_core.tr_trap) begin
+      if (dut.u_core.tr_trap_late) begin
+        trap_pending = 1; pend_cause = dut.u_core.tr_cause; pend_epc = dut.u_core.tr_epc; pend_tval = dut.u_core.tr_tval;
+      end else if (trace_fd != 0 && tracing)
+        $fwrite(trace_fd, "T %016x %016x %016x\n", dut.u_core.tr_epc, dut.u_core.tr_cause, dut.u_core.tr_tval);
     end
   end
 
