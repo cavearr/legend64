@@ -397,6 +397,14 @@ module legend64 #(
   endfunction
   logic [2:0] a_k1, a_k2;
   logic       a_latable, a_late;
+  // Declared ahead of everything that reads them. Vivado takes an identifier used before its
+  // declaration as a new implicit wire with no driver (warning Synth 8-6901), where Verilator
+  // resolves the name: the second instruction's memory request, its store data and the late
+  // branch's mispredict were then dead in hardware while simulation passed.
+  logic        legal, m_done;
+  logic        b_store, b_msel, b_req;
+  logic [63:0] b_rs2v, b_ea, b_paddr;
+  logic [7:0]  b_mask;
   assign a_k1 = a_use1 ? m_kind(rs1) : 3'b000;
   assign a_k2 = a_use2 ? m_kind(rs2) : 3'b000;
   assign a_latable = DUAL_ISSUE && LATE_ALU && ir_flt == 2'd0 && legal && (is_alu || op_branch);
@@ -629,7 +637,7 @@ module legend64 #(
   assign csr_legal = csr_exists && priv >= csr_addr[9:8] && !(csr_write && csr_addr[11:10] == 2'b11);
 
   // ------------------------------------------------------------------ X: legality
-  logic legal;
+
   always_comb begin
     legal = 1'b0;
     if (ir[1:0] == 2'b11) begin
@@ -898,7 +906,7 @@ module legend64 #(
   assign b_rd  = jr[11:7];
   assign b_rs1 = jr[19:15];
   assign b_rs2 = jr[24:20];
-  logic b_lui, b_auipc, b_jal, b_branch, b_load, b_store, b_opimm, b_opimm32, b_op, b_op32;
+  logic b_lui, b_auipc, b_jal, b_branch, b_load, b_opimm, b_opimm32, b_op, b_op32;
   assign b_lui     = b_opc == 7'b0110111;
   assign b_auipc   = b_opc == 7'b0010111;
   assign b_jal     = b_opc == 7'b1101111;
@@ -961,7 +969,7 @@ module legend64 #(
                        !(a_late && (b_late || (op_branch && b_mem)));
 
   // operands: the same bypass as A's
-  logic [63:0] b_rs1v, b_rs2v, b_imm_i, b_imm_s, b_imm_u, b_val, b_ea, b_paddr;
+  logic [63:0] b_rs1v, b_imm_i, b_imm_s, b_imm_u, b_val;
   logic        b_hazard, b_taken, b_mis;
   assign rf_b1  = !DUAL_ISSUE ? 64'd0 : rf_lvt[b_rs1] ? regs_b[b_rs1] : regs[b_rs1];
   assign rf_b2  = !DUAL_ISSUE ? 64'd0 : rf_lvt[b_rs2] ? regs_b[b_rs2] : regs[b_rs2];
@@ -984,9 +992,9 @@ module legend64 #(
 
   // B's memory access: its own address adder and its own lookup in the data TLB. No walk, no
   // retry for an offset that carries into the page number, no fault: any of those and B waits.
-  logic        b_misal, b_cross, b_noncanon, b_u_ok, b_perm_ok, b_mem_ok, b_msel, b_req, b_go;
+  logic        b_misal, b_cross, b_noncanon, b_u_ok, b_perm_ok, b_mem_ok, b_go;
   logic [12:0] b_ea_low;
-  logic [7:0]  b_mask;
+
   assign b_ea       = b_rs1v + (b_store ? b_imm_s : b_imm_i);
   assign b_ea_low   = {1'b0, b_rs1v[11:0]} + {1'b0, b_store ? b_imm_s[11:0] : b_imm_i[11:0]};
   assign b_cross    = b_ea_low[12] ^ jr[31];
@@ -1071,7 +1079,7 @@ module legend64 #(
       default: ld2_data = ld2_shift;
     endcase
   end
-  logic        m_done;
+
   assign ld_shift = dmem_rdata >> {m_off, 3'b000};
   always_comb begin
     unique case (m_f3)
