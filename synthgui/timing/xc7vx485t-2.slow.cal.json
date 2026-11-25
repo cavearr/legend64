@@ -1,0 +1,228 @@
+{
+ "units": "ps",
+ "source": "calfit.py 2026-11-09, rescaled 2026-11-25: fall (max) x 1/0.673 to Vivado's slow corner, rise (min) x 0.633/0.673 to its fast corner, fitted on 20,934 endpoints of a routed legend64 (json2dcp + vivado_endpoints.tcl); max again x 1/0.88 after a second fit on 20,451 endpoints of the route made with the first rescaling",
+ "classes": {
+  "sgl": {
+   "rise": 0.6486,
+   "fall": 1.3486
+  },
+  "dbl": {
+   "rise": 0.648,
+   "fall": 1.4176
+  },
+  "quad": {
+   "rise": 0.6248,
+   "fall": 1.3295
+  },
+  "hex": {
+   "rise": 0.6241,
+   "fall": 1.3477
+  },
+  "lvb": {
+   "rise": 0.3842,
+   "fall": 0.8065
+  },
+  "lv": {
+   "rise": 0.3444,
+   "fall": 0.745
+  },
+  "lh": {
+   "rise": 0.5511,
+   "fall": 1.1345
+  }
+ },
+ "lut_pin": {
+  "A1": {
+   "rise": 200.1,
+   "fall": 377.8
+  },
+  "A2": {
+   "rise": 204.5,
+   "fall": 402.8
+  },
+  "A3": {
+   "rise": 125.8,
+   "fall": 251.9
+  },
+  "A4": {
+   "rise": 122.8,
+   "fall": 251.1
+  },
+  "A5": {
+   "rise": 70.2,
+   "fall": 122.4
+  },
+  "A6": {
+   "rise": -1.1,
+   "fall": 26.7
+  }
+ },
+ "note": "scale = factor on nextpnr class delay; lut_pin = stage cost beyond IMUX",
+ "per_use": {
+  "fan": {
+   "rise": 75.2,
+   "fall": 131.8
+  },
+  "byp": {
+   "rise": 66.3,
+   "fall": 115.5
+  }
+ },
+ "lut_stage_overhead": 69,
+ "lut_stage_overhead_note": "20 ps site exit stub + 20.8 ps per stage that nextpnr prices beyond the fit (consist.py on route2-cal, 64 paths)",
+ "dsp48e1": {
+  "A->P": [
+   1270,
+   2829
+  ],
+  "B->P": [
+   1170,
+   2607
+  ],
+  "C->P": [
+   600,
+   1350
+  ],
+  "PCIN->P": [
+   500,
+   1190
+  ],
+  "CARRYIN->P": [
+   250,
+   570
+  ],
+  "A->PCOUT": [
+   1350,
+   2990
+  ],
+  "B->PCOUT": [
+   1250,
+   2770
+  ],
+  "C->PCOUT": [
+   680,
+   1510
+  ],
+  "PCIN->PCOUT": [
+   580,
+   1320
+  ],
+  "A->CARRYOUT": [
+   1300,
+   2900
+  ],
+  "B->CARRYOUT": [
+   1200,
+   2700
+  ],
+  "C->CARRYOUT": [
+   550,
+   1230
+  ],
+  "CARRYCASCIN->P": [
+   150,
+   500
+  ],
+  "CARRYCASCIN->PCOUT": [
+   200,
+   650
+  ],
+  "add:A->P": [
+   600,
+   1400
+  ],
+  "add:B->P": [
+   600,
+   1400
+  ],
+  "add:C->P": [
+   600,
+   1350
+  ],
+  "add:PCIN->P": [
+   500,
+   1190
+  ],
+  "add:CARRYCASCIN->P": [
+   150,
+   500
+  ],
+  "add:CARRYIN->P": [
+   250,
+   570
+  ],
+  "add:A->PCOUT": [
+   680,
+   1550
+  ],
+  "add:B->PCOUT": [
+   680,
+   1550
+  ],
+  "add:C->PCOUT": [
+   680,
+   1510
+  ],
+  "add:PCIN->PCOUT": [
+   580,
+   1320
+  ],
+  "add:CARRYCASCIN->PCOUT": [
+   200,
+   650
+  ],
+  "add:A->CARRYCASCOUT": [
+   700,
+   1600
+  ],
+  "add:B->CARRYCASCOUT": [
+   700,
+   1600
+  ],
+  "add:C->CARRYCASCOUT": [
+   650,
+   1500
+  ],
+  "add:PCIN->CARRYCASCOUT": [
+   600,
+   1350
+  ],
+  "add:CARRYCASCIN->CARRYCASCOUT": [
+   150,
+   450
+  ],
+  "A->CARRYCASCOUT": [
+   1350,
+   3000
+  ],
+  "B->CARRYCASCOUT": [
+   1250,
+   2800
+  ],
+  "C->CARRYCASCOUT": [
+   650,
+   1500
+  ],
+  "PCIN->CARRYCASCOUT": [
+   600,
+   1350
+  ],
+  "CARRYCASCIN->CARRYCASCOUT": [
+   150,
+   450
+  ],
+  "clk->P": [
+   200,
+   450
+  ],
+  "preg_setup": [
+   100,
+   300
+  ],
+  "preg_hold": [
+   0,
+   200
+  ]
+ },
+ "dsp48e1_note": "ps, [fast min, slow max]; A->P and B->P slow from Vivado's timing arcs on a routed legend64; everything else is an estimate from the -2 data sheet's ratios to those and has not been checked against Vivado. 'add:' entries are for USE_MULT=NONE."
+}

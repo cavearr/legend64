@@ -28,6 +28,10 @@ ap.add_argument('--tlb', type=int, default=8)
 ap.add_argument('--timing-passes', type=int, default=2, help='timing-driven mapping passes after the first; -1 leaves the mapper\'s timing analysis off')
 ap.add_argument('--timing-margin', type=float, help='ns the mapper aims to beat each constraint by (its default: a fifth of the period)')
 ap.add_argument('--max-fanout', type=int, default=32)
+ap.add_argument('--sync', action='store_true', help='the core on the memory controller\'s own clock (SYNC_CLK in legend64_vc707.sv): '
+                '--clk-mhz is then that clock, and --litedram a core generated for it')
+ap.add_argument('--litedram', help='directory of a LiteDRAM core generated for another clock (default fpga/litedram/build)')
+ap.add_argument('--boot-hex', help='the boot monitor image built against that core (default build/fpga/boot.hex)')
 ap.add_argument('--no-bram-x2x4', action='store_true', help='keep deep memories in x1 block RAMs (the mapper before patch 0009)')
 ap.add_argument('--retime', type=int, default=0, help="rounds of the mapper's register retiming (patch 0010); 0 for none")
 ap.add_argument('--mapper-flags', default='', help='more options for the mapper, e.g. --map-only-abc-script "..."')
@@ -53,7 +57,7 @@ sources = [
     '../fpga/rtl/legend64_soc.sv', '../fpga/rtl/legend_sgmii.sv', '../fpga/rtl/legend64_vc707.sv',
     '../fpga/rtl/legend_flash.sv',                  # legend_reconfig.sv (ICAPE2) is left out: RECONFIG=0 below
 
-    '../build/synthgui/litedram_core_open.v',       # written below
+    '../build/synthgui/' + ('litedram_core_open_%s.v' % args.out if args.litedram else 'litedram_core_open.v'),   # written below
     eth + '/liteeth_sgmii_phy.v', eth + '/eth_mac_1g.sv', eth + '/axis_gmii_rx.sv', '../fpga/third_party/verilog-ethernet/axis_gmii_tx.sv',   # corrected copy: see build.tcl
    
     eth + '/rgmii_lfsr.sv',
@@ -69,10 +73,11 @@ proj.update({
     'sources': sources,
     'incdirs': ['../fpga/rtl'],
     'defines': ['SYNTHESIS'],
-    'params': "-GLITEDRAM=1 -GSYS_DIV=%.3f -GCLK_HZ=%d -GBUILD_ID=24064 -GRECONFIG=0 -GCACHE_LINES_LOG2=%d -GTLB_ENTRIES=%d "
+    'params': ("-GLITEDRAM=1 -GSYS_DIV=%.3f -GCLK_HZ=%d -GBUILD_ID=24064 -GRECONFIG=0 -GCACHE_LINES_LOG2=%d -GTLB_ENTRIES=%d "
+               % (1000.0 / args.clk_mhz, clk_hz, args.cache_log2, args.tlb))
+              + ("-GSYNC_CLK=1 " if args.sync else "")
               # the boot monitor image (fpga/sw/Makefile), relative to the work directory, where the steps run
-              "-GBOOT_HEX='\"../../fpga/boot.hex\"'"
-              % (1000.0 / args.clk_mhz, clk_hz, args.cache_log2, args.tlb)
+              + "-GBOOT_HEX='\"%s\"'" % (os.path.abspath(args.boot_hex) if args.boot_hex else '../../fpga/boot.hex')
               + ('' if args.timing_passes < 0 else
                  # timing-driven mapping against the clocks in legend64_vc707_synth.sdc (written below)
                  ' --map-only-sdc ../../../synthgui/%s_synth.sdc --map-only-pins ../../../synthgui/%s_open.xdc --map-only-timing-report legend64_vc707_timing.rpt' % (args.out, args.out) +
@@ -113,11 +118,13 @@ json.dump(proj, open(os.path.join(here, args.out + '.json'), 'w'), indent=2)
 # nextpnr configures a PLLE2_ADV only with COMPENSATION "INTERNAL"; the generated core leaves the
 # parameter at its default (ZHOLD), which Vivado resolves by itself for a PLL fed back internally,
 # as this one is. The copy used here states it.
-core = open(os.path.join(legend, 'fpga', 'litedram', 'build', 'gateware', 'litedram_core.v')).read()
+core = open(os.path.join(os.path.abspath(args.litedram) if args.litedram else os.path.join(legend, 'fpga', 'litedram', 'build'),
+                         'gateware', 'litedram_core.v')).read()
 assert core.count('PLLE2_ADV #(') == 1
 core = core.replace('PLLE2_ADV #(', 'PLLE2_ADV #(\n\t.COMPENSATION      ("INTERNAL"),', 1)
 os.makedirs(os.path.join(legend, 'build', 'synthgui'), exist_ok=True)
-open(os.path.join(legend, 'build', 'synthgui', 'litedram_core_open.v'), 'w').write(core)
+open(os.path.join(legend, 'build', 'synthgui',
+                  'litedram_core_open_%s.v' % args.out if args.litedram else 'litedram_core_open.v'), 'w').write(core)
 
 # ---------------------------------------------------------------- constraints
 port_map = {
@@ -175,14 +182,19 @@ out += ['',
         'create_clock -name sgmii_refclk_p -period 8.0 [get_ports sgmii_refclk_p]',
         'create_clock -name eth_tx_clk -period 8.0 [get_nets eth_tx_clk]',
         'create_clock -name eth_rx_clk -period 8.0 [get_nets eth_rx_clk]',
-        'create_clock -name clk_sys -period %.3f [get_nets clk_sys]' % (1000.0 / args.clk_mhz),
+        # (with --sync the core's clock is the memory controller's, which nextpnr derives from sys_clk_p
+        # through the controller's PLL: there is no clk_sys to name)
+        *([] if args.sync else ['create_clock -name clk_sys -period %.3f [get_nets clk_sys]' % (1000.0 / args.clk_mhz)]),
         # the transceiver's two 62.5 MHz output clocks, which feed the PHY's MMCMs
         'create_clock -name eth_txout -period 16.0 [get_nets u_eth.i_phy.k7_1000basex_s7mmcm0_clkin_signal]',
         'create_clock -name eth_rxout -period 16.0 [get_nets u_eth.i_phy.k7_1000basex_rxoutclk_rebuffer]',
         'set_clock_groups -group [get_clocks -of [get_nets eth_tx_clk]] -group [get_clocks -of [get_nets eth_rx_clk]] -asynchronous',
-        'set_clock_groups -group [get_clocks -of [get_nets eth_tx_clk]] -group [get_clocks -of [get_nets clk_sys]] -asynchronous',
-        'set_clock_groups -group [get_clocks -of [get_nets eth_rx_clk]] -group [get_clocks -of [get_nets clk_sys]] -asynchronous',
-        'set_clock_groups -group [get_clocks -of [get_nets clk_sys]] -group [get_clocks -of [get_nets mem_clk]] -asynchronous',
+        *(['set_clock_groups -group [get_clocks -of [get_nets eth_tx_clk]] -group [get_clocks -of [get_nets mem_clk]] -asynchronous',
+           'set_clock_groups -group [get_clocks -of [get_nets eth_rx_clk]] -group [get_clocks -of [get_nets mem_clk]] -asynchronous']
+          if args.sync else
+          ['set_clock_groups -group [get_clocks -of [get_nets eth_tx_clk]] -group [get_clocks -of [get_nets clk_sys]] -asynchronous',
+           'set_clock_groups -group [get_clocks -of [get_nets eth_rx_clk]] -group [get_clocks -of [get_nets clk_sys]] -asynchronous',
+           'set_clock_groups -group [get_clocks -of [get_nets clk_sys]] -group [get_clocks -of [get_nets mem_clk]] -asynchronous']),
         '']
 open(os.path.join(here, args.out + '_open.xdc'), 'w').write('\n'.join(out))
 
@@ -195,8 +207,8 @@ sdc = ['# Timing constraints for the mapper (verilator --map-only-sdc) for legen
        '# Generated by make_project.py; do not edit.',
        'create_clock -name sys_clk_p -period 5.000 [get_ports sys_clk_p]',
        'create_clock -name sgmii_refclk -period 8.000 [get_ports sgmii_refclk_p]',
-       'create_clock -name clk_sys -period %.3f [get_pins u_mmcm/CLKOUT0]' % (1000.0 / args.clk_mhz),
-       'create_clock -name clk_mac -period 8.000 [get_pins u_mmcm/CLKOUT1]',
+       *([] if args.sync else ['create_clock -name clk_sys -period %.3f [get_pins u_mmcm/CLKOUT0]' % (1000.0 / args.clk_mhz),
+                               'create_clock -name clk_mac -period 8.000 [get_pins u_mmcm/CLKOUT1]']),
        'create_clock -name eth_txout -period 16.000 [get_pins u_eth_i_phy_GTXE2_CHANNEL/TXOUTCLK]',
        'create_clock -name eth_rxout -period 16.000 [get_pins u_eth_i_phy_GTXE2_CHANNEL/RXOUTCLK]',
        '']
