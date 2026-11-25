@@ -123,7 +123,7 @@ if {[llength [get_pins -quiet u_mmcm/CLKOUT0]]} {
 # the controller's PLL makes from it, and neither has a timing window to meet. Left undeclared they were
 # the worst paths of the design by 4.5 ns and took the tools' effort from the real ones. (Keyed on the
 # reference buffer, not on the MMCM: the unused MMCM is still there when these constraints are read.)
-if {[llength [get_cells -quiet g_fref.u_bufg_ref]]} {
+if {[llength [get_cells -quiet g_fref.u_bufg_ref]] && ![info exists ::env(LEGEND_NO_CDC)]} {
     set raw_clk [get_clocks sys_clk_p]
     set pll_clks {}
     foreach c [get_clocks -include_generated_clocks sys_clk_p] { if {$c ne $raw_clk} {lappend pll_clks $c} }

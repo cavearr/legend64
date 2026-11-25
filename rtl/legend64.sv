@@ -1297,15 +1297,24 @@ module legend64 #(
   assign q_old[3] = '{ir: t_ir, raw: t_raw,  c: t_c,  flt: t_flt,  pc: t_pc,  pnpc: t_pnpc,  ptk: t_ptk};
   assign q_n = {2'b0, ir_valid} + {2'b0, jr_valid} + {2'b0, s_valid} + {2'b0, t_valid};
   assign q_k = (!ir_valid || ir_stays) ? 3'd0 : b_go ? 3'd2 : 3'd1;
+  // The three possible next states (0, 1 or 2 instructions leave) are each made from registers
+  // and from what D offers; how many leave (q_k: done, and whether the second goes) arrives last
+  // and only chooses among them.
+  ent_t [2:0][3:0] q_alt;
+  logic [2:0][3:0] q_altv;
   always_comb begin
-    for (int i = 0; i < 4; i++) begin
-      logic [2:0] j;
-      j = 3'(i) + q_k;
-      if (j < q_n)              begin q_nv[i] = 1'b1;    q_nxt[i] = q_old[j[1:0]]; end
-      else if (j == q_n)        begin q_nv[i] = e_take;  q_nxt[i] = e_a; end
-      else if (j == q_n + 3'd1) begin q_nv[i] = e2_take; q_nxt[i] = e_b; end
-      else                      begin q_nv[i] = 1'b0;    q_nxt[i] = e_b; end
+    for (int k = 0; k < 3; k++) begin
+      for (int i = 0; i < 4; i++) begin
+        logic [2:0] j;
+        j = 3'(i) + 3'(k);
+        if (j < q_n)              begin q_altv[k][i] = 1'b1;    q_alt[k][i] = q_old[j[1:0]]; end
+        else if (j == q_n)        begin q_altv[k][i] = e_take;  q_alt[k][i] = e_a; end
+        else if (j == q_n + 3'd1) begin q_altv[k][i] = e2_take; q_alt[k][i] = e_b; end
+        else                      begin q_altv[k][i] = 1'b0;    q_alt[k][i] = e_b; end
+      end
     end
+    q_nv  = q_k[1] ? q_altv[2] : q_k[0] ? q_altv[1] : q_altv[0];
+    q_nxt = q_k[1] ? q_alt[2]  : q_k[0] ? q_alt[1]  : q_alt[0];
   end
 
   // ------------------------------------------------------------------ F: fetch address and translation

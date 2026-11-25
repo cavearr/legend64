@@ -160,9 +160,9 @@ module legend64_soc #(
   legend_cache #(.LINES_LOG2(CACHE_LINES_LOG2), .MEM_SYNC(MEM_SYNC), .I_WIDE(DUAL_ISSUE), .D_LINK(DUAL_ISSUE && LINKED_MEM)) u_cache (
       .clk, .rst(!core_rst_n),
       .i_req(i_req && i_ddr), .i_addr(imem_addr[29:0]), .i_gnt(c_i_gnt), .i_rvalid(c_i_rvalid), .i_rdata(c_i_rdata),
-      .d_req(dmem_req && d_ddr), .d_we(dmem_we), .d_addr(dmem_addr[29:0]), .d_wdata(dmem_wdata), .d_be(dmem_be),
+      .d_req(dmem_req && d_ddr && mmio_gnt), .d_we(dmem_we), .d_addr(dmem_addr[29:0]), .d_wdata(dmem_wdata), .d_be(dmem_be),
       .d_gnt(c_d_gnt), .d_rvalid(c_d_rvalid), .d_rdata(c_d_rdata),
-      .d2_req(dmem2_req && d_ddr), .d2_we(dmem2_we), .d2_off(dmem2_off), .d2_wdata(dmem2_wdata), .d2_be(dmem2_be),
+      .d2_req(dmem2_req && d_ddr && mmio_gnt), .d2_we(dmem2_we), .d2_off(dmem2_off), .d2_wdata(dmem2_wdata), .d2_be(dmem2_be),
       .d2_rdata(dmem2_rdata),
       .e_req, .e_we, .e_addr, .e_wdata, .e_be, .e_gnt, .e_rvalid, .e_rdata,
       .mem_req, .mem_we, .mem_addr, .mem_wdata, .mem_ack, .mem_rdata,
@@ -203,7 +203,7 @@ module legend64_soc #(
   always_ff @(posedge clk) begin
     if (!core_rst_n) begin
       b_v <= 1'b0; b_we <= 1'b0; b_addr <= '0; b_wdata <= '0; b_be <= '0;
-    end else if (dmem_req && d_mmio && mmio_gnt) begin
+    end else if (dmem_req && d_mmio && dmem_gnt) begin
       b_v <= 1'b1; b_we <= dmem_we; b_addr <= dmem_addr[31:0]; b_wdata <= dmem_wdata; b_be <= dmem_be;
     end else if (b_done) b_v <= 1'b0;
   end
@@ -314,9 +314,14 @@ module legend64_soc #(
   assign imem_rdata  = boot_i_rv ? (DUAL_ISSUE ? boot_iq >> {boot_i_off, 4'b0} : {32'b0, boot_i_hi ? boot_iq[63:32] : boot_iq[31:0]})
                      : none_i_rv ? 64'h0 : c_i_rdata;
 
-  assign dmem_gnt    = d_ddr ? c_d_gnt : d_mmio ? mmio_gnt : 1'b1;
+  // The grant does not look at the address: an access is taken when the cache and the device bus
+  // can both take one, wherever it is going. The address comes late (register read, address sum,
+  // TLB), and the grant is what says the instruction is done -- with the region decode between
+  // them it was the longest path of the system. The cost is that an access to the boot memory or
+  // a device waits for the cache's slot and one to the cache for a device access in flight: rare.
+  assign dmem_gnt    = c_d_gnt && mmio_gnt;
   // only the cache takes a linked second access; the boot memory and the devices take the first alone
-  assign dmem2_gnt   = DUAL_ISSUE && LINKED_MEM && d_ddr && c_d_gnt;
+  assign dmem2_gnt   = DUAL_ISSUE && LINKED_MEM && d_ddr && dmem_gnt;
   assign dmem_rvalid = boot_d_rv || mmio_rv || c_d_rvalid;
   assign dmem_rdata  = boot_d_rv ? boot_dq
                      : mmio_rv ? (mmio_src == 3'd1 ? {2{plic_q}} : mmio_src == 3'd2 ? {2{eth_q}} : mmio_src == 3'd3 ? {2{dcsr_q}}
