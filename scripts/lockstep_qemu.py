@@ -3,6 +3,8 @@
 """Compare a legend64 run with QEMU, instruction by instruction.
 
 usage: lockstep_qemu.py <test.elf> [--keep]
+Environment: LEGEND64_SIM, another build of the simulator (default build/sim/legend64);
+LEGEND64_ARGS, more arguments for it (e.g. "+jitter").
 
 Runs the ELF on QEMU's `spike` machine (one instruction per translation block, logging the PC
 and integer registers before every instruction) and on the legend64 simulator (logging every
@@ -33,8 +35,8 @@ r = subprocess.run([os.path.join(root, "tools/qemu-rv64"), "-M", "spike", "-cpu"
 if r.returncode not in (0, 1) or not os.path.getsize(qlog):
     sys.exit("qemu failed: " + r.stdout.decode()[:300])
 tohost = open(base + ".tohost").read().strip()
-subprocess.run([os.path.join(root, "build/sim/legend64"), "+hex=" + base + ".hex", "+tohost=" + tohost, "+quiet",
-                "+max_cycles=5000000", "+trace=" + dlog], stdout=subprocess.DEVNULL, timeout=300)
+subprocess.run([os.environ.get("LEGEND64_SIM") or os.path.join(root, "build/sim/legend64"), "+hex=" + base + ".hex", "+tohost=" + tohost, "+quiet",
+                "+max_cycles=5000000", "+trace=" + dlog] + os.environ.get("LEGEND64_ARGS", "").split(), stdout=subprocess.DEVNULL, timeout=300)
 
 # QEMU: a Trace line for each instruction, followed by the register dump from before it runs
 qsteps = []

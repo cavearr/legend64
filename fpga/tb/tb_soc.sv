@@ -6,7 +6,9 @@
 // packet, and checks the two frames the monitor transmits in reply. This exercises the whole
 // packet path: MAC stream -> FIFO -> DMA through the cache's device port -> software -> back.
 `timescale 1ns / 1ps
-module tb;
+module tb #(
+    parameter bit DUAL_ISSUE = 1'b0   // -GDUAL_ISSUE=1: the dual-issue core
+);
   logic clk = 0, mac_clk = 0, rst = 1;
   always #10 clk = ~clk;        // 50 MHz
   always #4 mac_clk = ~mac_clk; // 125 MHz
@@ -19,7 +21,7 @@ module tb;
   bit self_test;
 
   legend64_soc #(.CLK_HZ(50_000_000), .BAUD(3_000_000), .BUILD_ID(32'h51a0_0002),
-                .BOOT_HEX("build/fpga/boot_sim.hex")) dut (
+                .DUAL_ISSUE(DUAL_ISSUE), .BOOT_HEX("build/fpga/boot_sim.hex")) dut (
       .clk, .rst, .ddr_ready(1'b1), .ddr_soft(1'b0),
       .dcsr_req(), .dcsr_we(), .dcsr_addr(), .dcsr_wdata(), .dcsr_ack(1'b0), .dcsr_rdata(32'h0),
       .mem_req, .mem_we, .mem_addr, .mem_wdata, .mem_ack, .mem_rdata,

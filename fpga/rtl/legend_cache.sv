@@ -29,7 +29,11 @@
 module legend_cache #(
     parameter int LINES_LOG2 = 10,   // 1024 lines = 64 KiB
     parameter int ADDR_BITS  = 30,   // 1 GiB
-    parameter bit MEM_SYNC   = 1'b0  // the memory side is on this clock: mem_ack needs no synchroniser
+    parameter bit MEM_SYNC   = 1'b0, // the memory side is on this clock: mem_ack needs no synchroniser
+    // The instruction port answers with 64 bits starting at the address, which is a 16-bit
+    // boundary, instead of the aligned 32-bit word: a window for a core that takes two
+    // instructions a cycle. The window stops at the end of the line: the places past it are zero.
+    parameter bit I_WIDE     = 1'b0
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -38,7 +42,7 @@ module legend_cache #(
     input  logic [ADDR_BITS-1:0] i_addr,
     output logic        i_gnt,
     output logic        i_rvalid,
-    output logic [31:0] i_rdata,
+    output logic [63:0] i_rdata,   // the low 32 bits unless I_WIDE
 
     input  logic        d_req,
     input  logic        d_we,
@@ -116,7 +120,7 @@ module legend_cache #(
   assign d_rvalid  = state == S_RUN && d_hit && !d_pwe && !d_psrc;
   assign e_rvalid  = state == S_RUN && d_hit && !d_pwe && d_psrc;
   assign e_rdata   = d_rdata;
-  assign i_rdata  = a_line[{i_pa[5:2], 5'b0}+:32];
+  assign i_rdata  = I_WIDE ? 64'(a_line >> {i_pa[5:1], 4'b0}) : {32'b0, a_line[{i_pa[5:2], 5'b0}+:32]};
   assign d_rdata  = b_line[{d_pa[5:3], 6'b0}+:64];
 
   // memory handshake. The synchroniser and the request level are not reset: the other side

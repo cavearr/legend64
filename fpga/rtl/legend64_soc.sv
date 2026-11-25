@@ -25,7 +25,8 @@ module legend64_soc #(
     parameter int          CACHE_LINES_LOG2 = 10,   // cache size: 64-byte lines, so 10 is 64 KiB
     parameter int          TLB_ENTRIES      = 8,
     parameter bit          UART_WAIT_MEASURED = 1'b0,  // the UART idles until clk_meas_hz is known (see legend_uart16550)
-    parameter bit          MEM_SYNC = 1'b0             // the memory controller runs on clk (see legend_cache)
+    parameter bit          MEM_SYNC = 1'b0,            // the memory controller runs on clk (see legend_cache)
+    parameter bit          DUAL_ISSUE = 1'b0           // the core takes two instructions a cycle (see legend64)
 ) (
     input  logic         clk,
     input  logic         rst,          // synchronous
@@ -84,7 +85,8 @@ module legend64_soc #(
 );
   logic        imem_req, imem_gnt, imem_rvalid, dmem_req, dmem_we, dmem_gnt, dmem_rvalid;
   logic [63:0] imem_addr, dmem_addr, dmem_wdata, dmem_rdata;
-  logic [31:0] imem_rdata;
+  logic [63:0] imem_rdata;
+  logic        imem_short;
   logic [7:0]  dmem_be;
   logic        core_rst_n, irq_timer, msip, irq_m_ext, irq_s_ext, uart_irq, eth_irq;
   logic [63:0] mtime, mtimecmp;
@@ -94,12 +96,13 @@ module legend64_soc #(
     else     core_rst_n <= ddr_ready;
   end
 
-  legend64 #(.RESET_PC(64'h0000_0000_0001_0000), .TLB_ENTRIES(TLB_ENTRIES)) u_core (
+  legend64 #(.RESET_PC(64'h0000_0000_0001_0000), .TLB_ENTRIES(TLB_ENTRIES), .DUAL_ISSUE(DUAL_ISSUE)) u_core (
       .clk, .rst_n(core_rst_n),
-      .imem_req, .imem_addr, .imem_gnt, .imem_rvalid, .imem_rdata,
+      .imem_req, .imem_addr, .imem_gnt, .imem_rvalid, .imem_rdata, .imem_short,
       .dmem_req, .dmem_we, .dmem_addr, .dmem_wdata, .dmem_be, .dmem_gnt, .dmem_rvalid, .dmem_rdata,
       .irq_m_ext, .irq_m_timer(irq_timer), .irq_m_soft(msip), .irq_s_ext, .time_i(mtime),
       .tr_valid(), .tr_pc(), .tr_insn(), .tr_wen(), .tr_fwen(), .tr_rd(), .tr_wdata(),
+      .tr2_valid(), .tr2_pc(), .tr2_insn(), .tr2_wen(), .tr2_rd(), .tr2_wdata(),
       .tr_trap(), .tr_trap_late(), .tr_cause(), .tr_epc(), .tr_tval()
   );
 
@@ -120,11 +123,13 @@ module legend64_soc #(
   logic [63:0] boot_iq, boot_dq;
   logic        boot_i_rv, boot_i_hi, boot_d_rv, none_i_rv;
   logic        bi_v, bi_hi, i_req;
+  logic [1:0]  bi_off, boot_i_off;   // dual issue: which 16-bit parcel of the word the fetch starts at
   logic [12:0] bi_addr;
   assign i_req = imem_req && !bi_v;
   always_ff @(posedge clk) begin
     bi_v    <= i_req && i_boot && core_rst_n;
     bi_hi   <= imem_addr[2];
+    bi_off  <= imem_addr[2:1];
     bi_addr <= imem_addr[15:3];
   end
   legend_tdp_be #(.AW(13), .NB(8), .INIT_FILE(BOOT_HEX)) u_boot (
@@ -136,7 +141,7 @@ module legend64_soc #(
 
   // ------------------------------------------------------------------ DDR cache
   logic        c_i_gnt, c_i_rvalid, c_d_gnt, c_d_rvalid;
-  logic [31:0] c_i_rdata;
+  logic [63:0] c_i_rdata;
   logic [63:0] c_d_rdata;
   logic        e_req, e_we, e_gnt, e_rvalid;
   logic [29:0] e_addr;
@@ -144,7 +149,7 @@ module legend64_soc #(
   logic [7:0]  e_be;
   logic [31:0] st_rd_n, st_rd_cyc, st_wr_n, st_wr_cyc;
   logic [15:0] st_rd_max, st_wr_max;
-  legend_cache #(.LINES_LOG2(CACHE_LINES_LOG2), .MEM_SYNC(MEM_SYNC)) u_cache (
+  legend_cache #(.LINES_LOG2(CACHE_LINES_LOG2), .MEM_SYNC(MEM_SYNC), .I_WIDE(DUAL_ISSUE)) u_cache (
       .clk, .rst(!core_rst_n),
       .i_req(i_req && i_ddr), .i_addr(imem_addr[29:0]), .i_gnt(c_i_gnt), .i_rvalid(c_i_rvalid), .i_rdata(c_i_rdata),
       .d_req(dmem_req && d_ddr), .d_we(dmem_we), .d_addr(dmem_addr[29:0]), .d_wdata(dmem_wdata), .d_be(dmem_be),
@@ -288,11 +293,16 @@ module legend64_soc #(
     boot_i_rv <= bi_v;
     none_i_rv <= i_req && imem_gnt && !i_boot && !i_ddr;
     boot_i_hi <= bi_hi;
+    boot_i_off <= bi_off;
     boot_d_rv <= dmem_req && dmem_gnt && !dmem_we && d_boot;
     if (!core_rst_n) begin boot_i_rv <= 1'b0; none_i_rv <= 1'b0; boot_d_rv <= 1'b0; boot_i_hi <= 1'b0; end
   end
   assign imem_rvalid = boot_i_rv || none_i_rv || c_i_rvalid;
-  assign imem_rdata  = boot_i_rv ? (boot_i_hi ? boot_iq[63:32] : boot_iq[31:0]) : none_i_rv ? 32'h0 : c_i_rdata;
+  // Dual issue: the cache answers with a window that runs to the end of its line; the boot
+  // memory is eight bytes wide and its window stops at the end of the word (imem_short).
+  assign imem_short  = i_boot;
+  assign imem_rdata  = boot_i_rv ? (DUAL_ISSUE ? boot_iq >> {boot_i_off, 4'b0} : {32'b0, boot_i_hi ? boot_iq[63:32] : boot_iq[31:0]})
+                     : none_i_rv ? 64'h0 : c_i_rdata;
 
   assign dmem_gnt    = d_ddr ? c_d_gnt : d_mmio ? mmio_gnt : 1'b1;
   assign dmem_rvalid = boot_d_rv || mmio_rv || c_d_rvalid;

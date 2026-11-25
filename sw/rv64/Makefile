@@ -33,7 +33,7 @@ $(OUT)/isa/$(1)-v-%.elf: $(RT)/isa/$(1)/%.S
 endef
 $(foreach s,$(VSUITES),$(eval $(call VSUITE_RULE,$(s))))
 
-all: isa bench stress
+all: isa bench stress pair
 bench: $(OUT)/dhrystone.hex $(OUT)/coremark.hex
 
 $(OUT)/dhrystone.elf: $(wildcard ../dhrystone/*.c) $(COMMON)
@@ -53,6 +53,17 @@ stress: $(OUT)/trapstress.hex
 $(OUT)/trapstress.elf: trapstress.S
 	@mkdir -p $(@D)
 	$(P)gcc $(ARCH) -static -mcmodel=medany -nostdlib -nostartfiles -T link.ld -Wl,--no-warn-rwx-segments -o $@ $<
+
+# the edges of a pair of instructions issued together (dual issue): pairtest can be followed by
+# QEMU, pairfull adds misaligned accesses and timer interrupts
+.PHONY: pair
+pair: $(OUT)/pairtest.hex $(OUT)/pairfull.hex
+$(OUT)/pairtest.elf: pairtest.S
+	@mkdir -p $(@D)
+	$(P)gcc $(ARCH) -static -mcmodel=medany -nostdlib -nostartfiles -T link.ld -Wl,--no-warn-rwx-segments -o $@ $<
+$(OUT)/pairfull.elf: pairtest.S
+	@mkdir -p $(@D)
+	$(P)gcc $(ARCH) -DFULL -static -mcmodel=medany -nostdlib -nostartfiles -T link.ld -Wl,--no-warn-rwx-segments -o $@ $<
 
 define SUITE_RULE
 $(OUT)/isa/$(1)-%.elf: $(RT)/isa/$(1)/%.S

@@ -41,6 +41,11 @@ module legend64_tlb #(
     output logic        hit,
     output logic [43:0] ppn,       // already merged with the VPN for superpages
     output logic [4:0]  perm,      // {D, U, X, W, R}
+    // a second, independent lookup (the second instruction of a pair); tie vpn2 off if unused
+    input  logic [26:0] vpn2,
+    output logic        hit2,
+    output logic [43:0] ppn2,
+    output logic [4:0]  perm2,
     input  logic        fill,
     input  logic [26:0] fill_vpn,
     input  logic [43:0] fill_ppn,
@@ -68,6 +73,20 @@ module legend64_tlb #(
       end
     end
   end
+  always_comb begin
+    hit2 = 1'b0; ppn2 = '0; perm2 = '0;
+    for (int i = 0; i < N; i++) begin
+      if (valid[i] && e_vpn[i][26:18] == vpn2[26:18] &&
+          (e_lvl[i] == 2'd2 || e_vpn[i][17:9] == vpn2[17:9]) &&
+          (e_lvl[i] != 2'd0 || e_vpn[i][8:0] == vpn2[8:0])) begin
+        hit2  = 1'b1;
+        perm2 = e_perm[i];
+        ppn2  = {e_ppn[i][43:18],
+                 e_lvl[i] == 2'd2 ? vpn2[17:9] : e_ppn[i][17:9],
+                 e_lvl[i] != 2'd0 ? vpn2[8:0]  : e_ppn[i][8:0]};
+      end
+    end
+  end
 
   // flush is also the reset: it clears the entries and the replacement pointer with the valid
   // bits, so that no register here is ever without a defined value
@@ -92,7 +111,9 @@ endmodule
 module legend64 #(
     parameter logic [63:0] RESET_PC = 64'h0000_0000_8000_0000,
     parameter int unsigned BHT_BITS = 9,
-    parameter int          TLB_ENTRIES = 8      // each of the two TLBs; a power of two
+    parameter int          TLB_ENTRIES = 8,     // each of the two TLBs; a power of two
+    // Two instructions per cycle (see "dual issue" below). 0: the single-issue core.
+    parameter bit          DUAL_ISSUE = 1'b0
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -101,7 +122,12 @@ module legend64 #(
     output logic [63:0] imem_addr,
     input  logic        imem_gnt,
     input  logic        imem_rvalid,
-    input  logic [31:0] imem_rdata,
+    // Single issue: the aligned 32-bit word, in the low half. Dual issue: 64 bits starting at
+    // imem_addr (a 16-bit boundary), of which the memory need only provide what lies before the
+    // end of the 64-byte line - or, where it says imem_short for the address, before the end of
+    // the 8-byte word.
+    input  logic [63:0] imem_rdata,
+    input  logic        imem_short,   // combinational, for imem_addr; dual issue only
 
     output logic        dmem_req,
     output logic        dmem_we,
@@ -126,6 +152,13 @@ module legend64 #(
     output logic        tr_fwen,   // floating-point register written
     output logic [4:0]  tr_rd,
     output logic [63:0] tr_wdata,
+    // dual issue: a second instruction retired in the same cycle, after the first in program order
+    output logic        tr2_valid,
+    output logic [63:0] tr2_pc,
+    output logic [31:0] tr2_insn,
+    output logic        tr2_wen,
+    output logic [4:0]  tr2_rd,
+    output logic [63:0] tr2_wdata,
     // one pulse per trap taken (exception or interrupt)
     output logic        tr_trap,
     output logic        tr_trap_late,   // an older instruction is still to be reported: this trap follows it
@@ -141,9 +174,11 @@ module legend64 #(
   logic        pend_fetch, pend_kill, pend_fault, pend_skip;
   logic        fp_valid;             // the fetch page: virtual page and what it translates to
   logic [51:0] fp_vpage, fp_ppage;
-  logic [63:0] buf_data;             // up to four 16-bit parcels
-  logic [3:0]  buf_flt;
-  logic [2:0]  buf_cnt;
+  localparam int NP = DUAL_ISSUE ? 8 : 4;
+  logic [16*NP-1:0] buf_data;        // up to four 16-bit parcels (eight with dual issue)
+  logic [NP-1:0]    buf_flt;
+  logic [3:0]  buf_cnt;
+  logic [2:0]  pend_n;               // dual issue: how many parcels the fetch under way brings
   logic [63:0] buf_pc;               // address of the first parcel in (or next to enter) the buffer
 
   logic        ir_valid, ir_c;
@@ -155,6 +190,14 @@ module legend64 #(
   logic [1:0]  s_flt;
   logic [31:0] s_ir, s_raw;
   logic [63:0] s_pc, s_pnpc;
+  // Dual issue. The instructions between D and X are a queue of up to four: ir (A, the older)
+  // and jr (B) are in X, s_* and t_* wait behind them. D adds up to two a cycle while no more
+  // than two are held; X takes A, or A and B together, and the rest move up.
+  logic        ir_ptk;               // a conditional branch predicted taken
+  logic        jr_valid, jr_c, jr_ptk, s_ptk, t_valid, t_c, t_ptk;
+  logic [1:0]  jr_flt, t_flt;
+  logic [31:0] jr, jr_raw, t_ir, t_raw;
+  logic [63:0] jr_pc, jr_pnpc, t_pc, t_pnpc;
 
   typedef enum logic [2:0] {X_IDLE, X_MUL, X_DIV, X_AMO_WAIT, X_AMO_ST} xstate_e;
   xstate_e x_state;
@@ -165,7 +208,17 @@ module legend64 #(
   logic [31:0] m_insn;
   logic [2:0]  m_f3, m_off;
 
+  // the second instruction of a pair in M; m_ldb: the load in M is that one, not the first
+  logic        m2_valid, m2_wen, m_ldb;
+  logic [4:0]  m2_rd;
+  logic [63:0] m2_val, m2_pc;
+  logic [31:0] m2_insn;
+
+  // Dual issue writes two registers a cycle. Each write port has its own memory (regs, regs_b)
+  // and rf_lvt says which of the two holds a register's latest value.
   logic [63:0] regs  [32];
+  logic [63:0] regs_b[32];
+  logic [31:0] rf_lvt;
   logic [63:0] fregs [32];
 
   // CSR state
@@ -273,15 +326,23 @@ module legend64 #(
   // ------------------------------------------------------------------ X: operands
   logic [63:0] rs1v, rs2v, fa, fb, fc;
   logic        m_fwd_x, m_fwd_f, x_hazard;
-  assign m_fwd_x = m_valid && m_wen && !m_load;
+  logic        m2_fwd, m_lda, m_ldb_w;
+  logic [63:0] rf_a1, rf_a2, rf_b1, rf_b2;
+  assign rf_a1 = (DUAL_ISSUE && rf_lvt[rs1]) ? regs_b[rs1] : regs[rs1];
+  assign rf_a2 = (DUAL_ISSUE && rf_lvt[rs2]) ? regs_b[rs2] : regs[rs2];
+  assign m_fwd_x = m_valid && m_wen && !(m_load && !m_ldb);
   assign m_fwd_f = m_valid && m_fwen && !m_load;
-  assign rs1v = rs1 == 5'd0 ? 64'd0 : (m_fwd_x && m_rd == rs1) ? m_val : regs[rs1];
-  assign rs2v = rs2 == 5'd0 ? 64'd0 : (m_fwd_x && m_rd == rs2) ? m_val : regs[rs2];
+  assign m2_fwd  = m2_valid && m2_wen && !m_ldb;
+  assign rs1v = rs1 == 5'd0 ? 64'd0 : (m2_fwd && m2_rd == rs1) ? m2_val : (m_fwd_x && m_rd == rs1) ? m_val : rf_a1;
+  assign rs2v = rs2 == 5'd0 ? 64'd0 : (m2_fwd && m2_rd == rs2) ? m2_val : (m_fwd_x && m_rd == rs2) ? m_val : rf_a2;
   assign fa = (m_fwd_f && m_rd == rs1) ? m_val : fregs[rs1];
   assign fb = (m_fwd_f && m_rd == rs2) ? m_val : fregs[rs2];
   assign fc = (m_fwd_f && m_rd == rs3) ? m_val : fregs[rs3];
   // a load still in M has no value to bypass: wait for it to reach the register file
-  assign x_hazard = m_valid && m_load && (m_wen || m_fwen) && (m_rd == rs1 || m_rd == rs2 || m_rd == rs3);
+  assign m_lda   = m_valid && m_load && !m_ldb && (m_wen || m_fwen);
+  assign m_ldb_w = m2_valid && m_ldb && m2_wen;
+  assign x_hazard = (m_lda && (m_rd == rs1 || m_rd == rs2 || m_rd == rs3)) ||
+                    (m_ldb_w && (m2_rd == rs1 || m2_rd == rs2 || m2_rd == rs3));
 
   logic [63:0] imm_i, imm_s, imm_b, imm_u, imm_j;
   assign imm_i = {{52{ir[31]}}, ir[31:20]};
@@ -414,8 +475,13 @@ module legend64 #(
   assign d_lk_ok = !d_cross || d_retry;
   assign d_vpn   = d_retry ? ea_page : rs1v[38:12];
 
+  logic        b_tlb_hit;
+  logic [43:0] b_tlb_ppn;
+  logic [4:0]  b_tlb_perm;
+  logic [26:0] b_vpn;
   legend64_tlb #(.N(TLB_ENTRIES)) u_dtlb (
       .clk, .flush(tlb_flush), .vpn(d_vpn), .hit(dtlb_hit), .ppn(dtlb_ppn), .perm(dtlb_perm),
+      .vpn2(b_vpn), .hit2(b_tlb_hit), .ppn2(b_tlb_ppn), .perm2(b_tlb_perm),
       .fill(ptw_fill_d), .fill_vpn(ptw_vpn), .fill_ppn(ptw_fill_ppn), .fill_level(ptw_level), .fill_perm(ptw_fill_perm)
   );
 
@@ -657,14 +723,15 @@ module legend64 #(
   assign ptw_start_d = x_first && !irq_take && x_ok && x_mem_use && !ea_misaligned && d_xlate && !d_noncanon &&
                        d_lk_ok && !dtlb_hit && !d_ptw_fault && m_free && !ptw_busy;
   assign ptw_start_i = iptw_want && !ptw_start_d && !ptw_busy && m_free && x_state == X_IDLE &&
-                       !(x_rd_req || x_wr_req);
+                       !(x_rd_req || x_wr_req || b_req);
 
-  assign dmem_req   = ptw_state == P_REQ || x_rd_req || x_wr_req;
-  assign dmem_we    = ptw_state != P_REQ && x_wr_req;
+  assign dmem_req   = ptw_state == P_REQ || x_rd_req || x_wr_req || b_req;
+  assign dmem_we    = ptw_state != P_REQ && (x_wr_req || (b_req && b_store));
   assign dmem_addr  = ptw_state == P_REQ ? {8'b0, ptw_a, ptw_level == 2'd2 ? ptw_vpn[26:18] : ptw_level == 2'd1 ? ptw_vpn[17:9] : ptw_vpn[8:0], 3'b000}
+                    : b_msel ? b_paddr
                     : x_state == X_AMO_ST ? amo_paddr : d_paddr;
-  assign dmem_wdata = st_src << {ea[2:0], 3'b000};
-  assign dmem_be    = dmem_we ? st_mask << ea[2:0] : 8'h00;
+  assign dmem_wdata = b_msel ? b_rs2v << {b_ea[2:0], 3'b000} : st_src << {ea[2:0], 3'b000};
+  assign dmem_be    = !dmem_we ? 8'h00 : b_msel ? b_mask << b_ea[2:0] : st_mask << ea[2:0];
 
   logic x_single, x_refetch;
   assign x_single  = op_lui || op_auipc || op_jal || op_jalr || op_branch || is_alu || op_miscmem || op_system;
@@ -702,6 +769,151 @@ module legend64 #(
   assign x_redirect = x_trap || (x_done_nm && (x_npc != ir_pnpc || x_refetch));
   assign tlb_flush  = !rst_n || (x_done_nm && (is_sfence || (is_csr && csr_write && csr_addr == 12'h180)));
 
+  // ------------------------------------------------------------------ X: the second instruction of a pair
+  // (dual issue) B, in jr, completes in the same cycle as A when the two are independent and B
+  // is simple; otherwise A completes alone and B moves up into ir, where anything unusual about
+  // it (a trap, a page-table walk, a mispredicted branch, a multi-cycle operation) happens as
+  // for any single instruction. B never traps and never redirects from jr, so traps stay precise.
+  //
+  // A may be: lui, auipc, an ALU operation, a multiply, jal, jalr, a conditional branch, an
+  // integer load or store. B may be: lui, auipc, an ALU operation, jal, a conditional branch, an
+  // integer load or store. Not together: two memory accesses; two conditional branches (one
+  // write to the history table); a memory access in B behind a jump or branch in A (the data
+  // port's request would wait for A's branch to resolve). B must not read what A writes, its
+  // prediction must have been right, and its translation must be in the TLB.
+  function automatic logic [63:0] alu_fn(input logic [31:0] i, input logic [63:0] a, input logic [63:0] r2);
+    logic        imm, w, arith;
+    logic [63:0] b, add, sh_in, sh_l, sh_r, raw;
+    logic [5:0]  sa;
+    imm   = i[6:0] == 7'b0010011 || i[6:0] == 7'b0011011;
+    w     = i[6:0] == 7'b0111011 || i[6:0] == 7'b0011011;
+    b     = imm ? {{52{i[31]}}, i[31:20]} : r2;
+    arith = i[30];
+    add   = (!imm && i[30]) ? a - r2 : a + b;
+    sa    = w ? {1'b0, b[4:0]} : b[5:0];
+    sh_in = !w ? a : arith ? {{32{a[31]}}, a[31:0]} : {32'b0, a[31:0]};
+    sh_l  = a << sa;
+    sh_r  = 64'($signed({arith & sh_in[63], sh_in}) >>> sa);
+    unique case (i[14:12])
+      3'b000: raw = add;
+      3'b001: raw = sh_l;
+      3'b010: raw = {63'b0, $signed(a) < $signed(b)};
+      3'b011: raw = {63'b0, a < b};
+      3'b100: raw = a ^ b;
+      3'b101: raw = sh_r;
+      3'b110: raw = a | b;
+      default: raw = a & b;
+    endcase
+    return w ? {{32{raw[31]}}, raw[31:0]} : raw;
+  endfunction
+  function automatic logic br_fn(input logic [2:0] f, input logic [63:0] a, input logic [63:0] b);
+    unique case (f)
+      3'b000: return a == b;
+      3'b001: return a != b;
+      3'b100: return $signed(a) < $signed(b);
+      3'b101: return !($signed(a) < $signed(b));
+      3'b110: return a < b;
+      default: return !(a < b);
+    endcase
+  endfunction
+
+  logic [6:0] b_opc, b_f7;
+  logic [2:0] b_f3;
+  logic [4:0] b_rd, b_rs1, b_rs2;
+  assign b_opc = jr[6:0];
+  assign b_f3  = jr[14:12];
+  assign b_f7  = jr[31:25];
+  assign b_rd  = jr[11:7];
+  assign b_rs1 = jr[19:15];
+  assign b_rs2 = jr[24:20];
+  logic b_lui, b_auipc, b_jal, b_branch, b_load, b_store, b_opimm, b_opimm32, b_op, b_op32;
+  assign b_lui     = b_opc == 7'b0110111;
+  assign b_auipc   = b_opc == 7'b0010111;
+  assign b_jal     = b_opc == 7'b1101111;
+  assign b_branch  = b_opc == 7'b1100011;
+  assign b_load    = b_opc == 7'b0000011;
+  assign b_store   = b_opc == 7'b0100011;
+  assign b_opimm   = b_opc == 7'b0010011;
+  assign b_opimm32 = b_opc == 7'b0011011;
+  assign b_op      = b_opc == 7'b0110011;
+  assign b_op32    = b_opc == 7'b0111011;
+  // legal, and of a kind B may be (the same conditions as "legality" above for these opcodes,
+  // without the multiplies and divides)
+  logic b_kind;
+  always_comb begin
+    b_kind = 1'b0;
+    if (jr[1:0] == 2'b11) begin
+      if (b_lui || b_auipc || b_jal) b_kind = 1'b1;
+      if (b_branch) b_kind = b_f3[2:1] != 2'b01;
+      if (b_load) b_kind = b_f3 != 3'b111;
+      if (b_store) b_kind = !b_f3[2];
+      if (b_opimm) b_kind = b_f3 == 3'b001 ? jr[31:26] == 6'b0 : b_f3 == 3'b101 ? (jr[31:26] == 6'b0 || jr[31:26] == 6'b010000) : 1'b1;
+      if (b_opimm32) b_kind = b_f3 == 3'b000 || (b_f3 == 3'b001 && b_f7 == 7'b0) || (b_f3 == 3'b101 && (b_f7 == 7'b0 || b_f7 == 7'b0100000));
+      if (b_op) b_kind = b_f7 == 7'b0 || (b_f7 == 7'b0100000 && (b_f3 == 3'b000 || b_f3 == 3'b101));
+      if (b_op32) b_kind = (b_f7 == 7'b0 && (b_f3 == 3'b000 || b_f3 == 3'b001 || b_f3 == 3'b101)) ||
+                           (b_f7 == 7'b0100000 && (b_f3 == 3'b000 || b_f3 == 3'b101));
+    end
+  end
+  logic b_mem, b_wen, b_use1, b_use2, a_kind, a_ctl, a_mem, b_dep, pair_static;
+  assign b_mem  = b_load || b_store;
+  assign b_wen  = b_rd != 5'd0 && !(b_branch || b_store);
+  assign b_use1 = !(b_lui || b_auipc || b_jal);
+  assign b_use2 = b_op || b_op32 || b_branch || b_store;
+  assign a_kind = x_ok && (op_lui || op_auipc || op_jal || op_jalr || op_branch || op_load || op_store || is_alu || is_mul);
+  assign a_ctl  = op_jal || op_jalr || op_branch;
+  assign a_mem  = op_load || op_store;
+  assign b_dep  = x_wen && ((b_use1 && rd == b_rs1) || (b_use2 && rd == b_rs2));
+  assign pair_static = DUAL_ISSUE && jr_valid && jr_flt == 2'd0 && b_kind && a_kind &&
+                       !(a_mem && b_mem) && !(a_ctl && b_mem) && !(op_branch && b_branch) && !b_dep;
+
+  // operands: the same bypass as A's
+  logic [63:0] b_rs1v, b_rs2v, b_imm_i, b_imm_s, b_imm_u, b_val, b_ea, b_paddr;
+  logic        b_hazard, b_taken, b_mis;
+  assign rf_b1  = !DUAL_ISSUE ? 64'd0 : rf_lvt[b_rs1] ? regs_b[b_rs1] : regs[b_rs1];
+  assign rf_b2  = !DUAL_ISSUE ? 64'd0 : rf_lvt[b_rs2] ? regs_b[b_rs2] : regs[b_rs2];
+  assign b_rs1v = b_rs1 == 5'd0 ? 64'd0 : (m2_fwd && m2_rd == b_rs1) ? m2_val : (m_fwd_x && m_rd == b_rs1) ? m_val : rf_b1;
+  assign b_rs2v = b_rs2 == 5'd0 ? 64'd0 : (m2_fwd && m2_rd == b_rs2) ? m2_val : (m_fwd_x && m_rd == b_rs2) ? m_val : rf_b2;
+  assign b_hazard = (m_lda && m_wen && ((b_use1 && m_rd == b_rs1) || (b_use2 && m_rd == b_rs2))) ||
+                    (m_ldb_w && ((b_use1 && m2_rd == b_rs1) || (b_use2 && m2_rd == b_rs2)));
+  assign b_imm_i = {{52{jr[31]}}, jr[31:20]};
+  assign b_imm_s = {{52{jr[31]}}, jr[31:25], jr[11:7]};
+  assign b_imm_u = {{32{jr[31]}}, jr[31:12], 12'b0};
+  assign b_val   = b_lui ? b_imm_u : b_auipc ? jr_pc + b_imm_u : b_jal ? jr_pc + (jr_c ? 64'd2 : 64'd4)
+                 : alu_fn(jr, b_rs1v, b_rs2v);
+  // a branch in B was predicted taken or not (jr_ptk); if that was wrong it resolves from ir
+  assign b_taken = br_fn(b_f3, b_rs1v, b_rs2v);
+  assign b_mis   = b_branch && (b_taken != jr_ptk);
+
+  // B's memory access: its own address adder and its own lookup in the data TLB. No walk, no
+  // retry for an offset that carries into the page number, no fault: any of those and B waits.
+  logic        b_misal, b_cross, b_noncanon, b_u_ok, b_perm_ok, b_mem_ok, b_msel, b_req, b_go;
+  logic [12:0] b_ea_low;
+  logic [7:0]  b_mask;
+  assign b_ea       = b_rs1v + (b_store ? b_imm_s : b_imm_i);
+  assign b_ea_low   = {1'b0, b_rs1v[11:0]} + {1'b0, b_store ? b_imm_s[11:0] : b_imm_i[11:0]};
+  assign b_cross    = b_ea_low[12] ^ jr[31];
+  assign b_vpn      = b_rs1v[38:12];
+  assign b_noncanon = b_ea[63:39] != {25{b_ea[38]}};
+  assign b_u_ok     = eff_priv == PRV_U ? b_tlb_perm[3] : (!b_tlb_perm[3] || mstatus_sum);
+  assign b_perm_ok  = b_u_ok && (b_store ? (b_tlb_perm[1] && b_tlb_perm[4])
+                                         : (b_tlb_perm[0] || (mstatus_mxr && b_tlb_perm[2])));
+  assign b_paddr    = d_xlate ? {8'b0, b_tlb_ppn, b_ea[11:0]} : b_ea;
+  always_comb begin
+    unique case (b_f3[1:0])
+      2'b00: begin b_misal = 1'b0;         b_mask = 8'h01; end
+      2'b01: begin b_misal = b_ea[0];      b_mask = 8'h03; end
+      2'b10: begin b_misal = |b_ea[1:0];   b_mask = 8'h0f; end
+      default: begin b_misal = |b_ea[2:0]; b_mask = 8'hff; end
+    endcase
+  end
+  assign b_mem_ok = !b_misal && (!d_xlate || (!b_cross && b_tlb_hit && b_perm_ok && !b_noncanon));
+  // The data port carries B's access when A has none. A is then one of lui, auipc, ALU or
+  // multiply: it completes without the data port (x_done_nm) and cannot redirect.
+  assign b_msel = DUAL_ISSUE && jr_valid && b_mem && !x_mem_any;
+  assign b_req  = pair_static && b_mem && !b_hazard && b_mem_ok && !ptw_busy && x_done_nm;
+  assign b_go   = pair_static && !b_hazard &&
+                  (b_mem ? (b_req && dmem_gnt) : (!b_mis && x_done && !x_redirect));
+
   // value and destination handed to M
   logic        x_wen, x_fwen, x_is_load;
   logic [63:0] x_val;
@@ -737,8 +949,19 @@ module legend64 #(
       default: ld_data = ld_shift;
     endcase
   end
-  assign m_wdata = m_load ? ld_data : m_val;
-  assign m_done  = m_valid && m_free;
+  logic [63:0] m2_wdata;
+  logic        m_shadow;
+  assign m_wdata  = (m_load && !m_ldb) ? ld_data : m_val;
+  assign m2_wdata = m_ldb ? ld_data : m2_val;
+  assign m_done   = m_valid && m_free;
+  // both of a pair write the same register: the second one's value is the register's
+  assign m_shadow = m2_valid && m2_wen && m2_rd == m_rd;
+  assign tr2_valid = m_done && m2_valid;
+  assign tr2_pc    = m2_pc;
+  assign tr2_insn  = m2_insn;
+  assign tr2_wen   = m2_wen;
+  assign tr2_rd    = m2_rd;
+  assign tr2_wdata = m2_wdata;
 
   assign tr_valid = m_done;
   assign tr_pc    = m_pc;
@@ -756,9 +979,23 @@ module legend64 #(
   // ------------------------------------------------------------------ D: parcel buffer, extraction, prediction
   logic        arr_valid, ir_stays, e_c, e_have, e_take, e_rvc_ill, d_redirect;
   logic [31:0] arr_word, e_rvc_x, e_insn, e_raw;
-  logic [63:0] win_data;
-  logic [3:0]  win_flt;
-  logic [2:0]  win_cnt;
+  logic [16*NP-1:0] win_data;
+  logic [NP-1:0]    win_flt;
+  logic [3:0]  win_cnt;
+  // dual issue: the second instruction in the window, and the queue to X
+  typedef struct packed {
+    logic [31:0] ir, raw;
+    logic        c;
+    logic [1:0]  flt;
+    logic [63:0] pc, pnpc;
+    logic        ptk;
+  } ent_t;
+  ent_t        e_a, e_b;
+  ent_t [3:0]  q_nxt;
+  logic [3:0]  q_nv;
+  logic        e2_take, e_redir;
+  logic [2:0]  d_sh;
+  logic [63:0] pc_p2, pc_p4, pc_p6, pc_p8;
   logic [1:0]  e_len, e_flt;
   logic [63:0] e_seq, e_tgt, e_pnpc, e_imm_j, e_imm_b;
   logic        e_jal, e_jalr, e_br, e_link_rd, e_link_rs1, e_call, e_ret;
@@ -770,7 +1007,8 @@ module legend64 #(
   // x_redirect is deliberately not a term here: it arrives late, and on a redirect the window
   // is discarded anyway (the buffer count is cleared, and what D took is dropped)
   assign arr_valid = pend_fetch && (pend_fault || imem_rvalid) && !pend_kill;
-  assign arr_word  = pend_fault ? 32'h0 : imem_rdata;
+  assign arr_word  = pend_fault ? 32'h0 : imem_rdata[31:0];
+  generate if (!DUAL_ISSUE) begin : g_win1
   always_comb begin
     win_data = buf_data;
     win_flt  = buf_flt;
@@ -788,6 +1026,60 @@ module legend64 #(
       end
     end
   end
+  assign e2_take = 1'b0;
+  assign d_sh    = '0;
+  assign e_b     = '0;
+  end else begin : g_win2
+  logic [63:0] arr_wide;
+  assign arr_wide = pend_fault ? 64'h0 : imem_rdata;
+  always_comb begin
+    win_data = buf_data;
+    win_flt  = buf_flt;
+    win_cnt  = buf_cnt;
+    if (arr_valid) begin
+      // The fetch was issued only with room for four parcels, so buf_cnt <= 4 here. All four
+      // places are loaded; those past pend_n are not counted, and nothing uses them.
+      unique case (buf_cnt[2:0])
+        3'd0:    begin win_data[63:0]   = arr_wide; win_flt[3:0] = {4{pend_fault}}; end
+        3'd1:    begin win_data[79:16]  = arr_wide; win_flt[4:1] = {4{pend_fault}}; end
+        3'd2:    begin win_data[95:32]  = arr_wide; win_flt[5:2] = {4{pend_fault}}; end
+        3'd3:    begin win_data[111:48] = arr_wide; win_flt[6:3] = {4{pend_fault}}; end
+        default: begin win_data[127:64] = arr_wide; win_flt[7:4] = {4{pend_fault}}; end
+      endcase
+      win_cnt = buf_cnt + {1'b0, pend_n};
+    end
+  end
+  // The second instruction, B, starts one or two parcels in. D takes it with A unless A is
+  // predicted to go elsewhere or B itself would be (a jump, or a branch predicted taken): then
+  // B is taken as an A in the next cycle, where the redirect is made. So the redirect, the
+  // return-address stack and the address adder stay A's alone.
+  logic [31:0] w2, e2_rvc_x;
+  logic [1:0]  w2f, e2_ctr;
+  logic        e2_rvc_ill, e2_c, e2_fault, e2_have, e2_jump, e2_br;
+  logic [3:0]  e2_need;
+  assign w2  = e_len == 2'd2 ? win_data[63:32] : win_data[47:16];
+  assign w2f = e_len == 2'd2 ? win_flt[3:2] : win_flt[2:1];
+  legend64_rvc u_rvc2 (.c(w2[15:0]), .x(e2_rvc_x), .illegal(e2_rvc_ill));
+  assign e2_c     = w2[1:0] != 2'b11;
+  assign e2_fault = w2f[0] || (!e2_c && w2f[1]);
+  assign e2_need  = {2'b0, e_len} + (e2_c ? 4'd1 : 4'd2);
+  assign e2_have  = win_cnt >= e2_need;
+  // c.j, c.jr and c.jalr, or jal and jalr
+  assign e2_jump  = e2_c ? ((w2[1:0] == 2'b01 && w2[15:13] == 3'b101) ||
+                            (w2[1:0] == 2'b10 && w2[15:13] == 3'b100 && w2[6:2] == 5'd0 && w2[11:7] != 5'd0))
+                         : (w2[6:0] == 7'b1101111 || w2[6:0] == 7'b1100111);
+  assign e2_br    = e2_c ? (w2[1:0] == 2'b01 && w2[15:14] == 2'b11) : w2[6:0] == 7'b1100011;
+  assign e2_ctr   = e_len == 2'd2 ? bht[pc_p4[BHT_BITS:1]] : bht[pc_p2[BHT_BITS:1]];
+  assign e2_take  = e_take && e_flt == 2'd0 && !e_redir && e2_have && !e2_fault && !e2_jump && !(e2_br && e2_ctr[1]);
+  assign d_sh     = !e_take ? 3'd0 : e2_take ? e2_need[2:0] : {1'b0, e_len};
+  assign e_b = '{ir: e2_c ? (e2_rvc_ill ? 32'h0 : e2_rvc_x) : w2, raw: e2_c ? {16'h0, w2[15:0]} : w2, c: e2_c, flt: 2'd0,
+                 pc: e_len == 2'd2 ? pc_p4 : pc_p2,
+                 pnpc: e2_need == 4'd2 ? pc_p4 : e2_need == 4'd3 ? pc_p6 : pc_p8, ptk: 1'b0};
+  end endgenerate
+  assign pc_p2 = buf_pc + 64'd2;
+  assign pc_p4 = buf_pc + 64'd4;
+  assign pc_p6 = buf_pc + 64'd6;
+  assign pc_p8 = buf_pc + 64'd8;
 
   legend64_rvc u_rvc (.c(win_data[15:0]), .x(e_rvc_x), .illegal(e_rvc_ill));
 
@@ -849,11 +1141,36 @@ module legend64 #(
   // by what was predicted, not by comparing the addresses: a jump to the next instruction
   // redirects to where the fetch was going anyway
   assign d_redirect = e_take && e_flt == 2'd0 && (e_jal || (e_br && e_ctr[1]) || e_ret);
+  assign e_redir    = e_jal || (e_br && e_ctr[1]) || e_ret;
+  assign e_a = '{ir: e_insn, raw: e_raw, c: e_c, flt: e_flt, pc: buf_pc, pnpc: e_pnpc, ptk: e_flt == 2'd0 && e_br && e_ctr[1]};
+
+  // dual issue: the queue [ir, jr, s, t] loses the 0, 1 or 2 instructions X completes from its
+  // head and gains what D took (D takes only when no more than two are held, so there is room)
+  ent_t [3:0] q_old;
+  logic [2:0] q_n, q_k;
+  assign q_old[0] = '{ir: ir,   raw: ir_raw, c: ir_c, flt: ir_flt, pc: ir_pc, pnpc: ir_pnpc, ptk: ir_ptk};
+  assign q_old[1] = '{ir: jr,   raw: jr_raw, c: jr_c, flt: jr_flt, pc: jr_pc, pnpc: jr_pnpc, ptk: jr_ptk};
+  assign q_old[2] = '{ir: s_ir, raw: s_raw,  c: s_c,  flt: s_flt,  pc: s_pc,  pnpc: s_pnpc,  ptk: s_ptk};
+  assign q_old[3] = '{ir: t_ir, raw: t_raw,  c: t_c,  flt: t_flt,  pc: t_pc,  pnpc: t_pnpc,  ptk: t_ptk};
+  assign q_n = {2'b0, ir_valid} + {2'b0, jr_valid} + {2'b0, s_valid} + {2'b0, t_valid};
+  assign q_k = (!ir_valid || ir_stays) ? 3'd0 : b_go ? 3'd2 : 3'd1;
+  always_comb begin
+    for (int i = 0; i < 4; i++) begin
+      logic [2:0] j;
+      j = 3'(i) + q_k;
+      if (j < q_n)              begin q_nv[i] = 1'b1;    q_nxt[i] = q_old[j[1:0]]; end
+      else if (j == q_n)        begin q_nv[i] = e_take;  q_nxt[i] = e_a; end
+      else if (j == q_n + 3'd1) begin q_nv[i] = e2_take; q_nxt[i] = e_b; end
+      else                      begin q_nv[i] = 1'b0;    q_nxt[i] = e_b; end
+    end
+  end
 
   // ------------------------------------------------------------------ F: fetch address and translation
   logic        any_redirect, slot_free, want_fetch, i_xlate, i_noncanon, itlb_hit, i_perm_ok,
                i_fault_now, i_need_walk, fetch_issue, fault_issue, fp_match, fp_load;
-  logic [2:0]  cnt_next;
+  logic [3:0]  cnt_next;
+  logic [2:0]  f_n;
+  logic        fetch_room;
   logic [63:0] fetch_va, issue_va, fetch_pa;
   logic [43:0] itlb_ppn;
   logic [4:0]  itlb_perm;
@@ -868,7 +1185,14 @@ module legend64 #(
   assign fetch_va     = x_redirect ? (x_trap ? trap_target : x_npc) : d_redirect ? e_pnpc : f_pc;
   assign cnt_next     = win_cnt - (e_take ? {1'b0, e_len} : 3'd0);
   assign slot_free    = !pend_fetch || pend_fault || imem_rvalid;
-  assign want_fetch   = slot_free && cnt_next <= 3'd2 && !f_halt && !any_redirect;
+  // Dual issue: room for four parcels more, counted as if D took A alone. Whether B is taken
+  // too comes late out of the window, and the fetch request must not wait for it; the cost is
+  // an occasional cycle in which a fetch could have gone and did not.
+  assign fetch_room   = DUAL_ISSUE ? cnt_next <= 4'd4 : cnt_next <= 4'd2;
+  assign want_fetch   = slot_free && fetch_room && !f_halt && !any_redirect;
+  // Dual issue: a fetch brings four parcels from its address, or as many as there are before
+  // the end of the 64-byte line (of the eight-byte word, where the memory says imem_short).
+  assign f_n          = (imem_short || issue_va[5:3] == 3'b111) ? 3'd4 - {1'b0, issue_va[2:1]} : 3'd4;
 
   assign fetch_vpn  = issue_va[38:12];
   assign i_xlate    = satp_sv39 && priv != PRV_M;
@@ -880,10 +1204,11 @@ module legend64 #(
   // (fp_match) and the lookup of another page end in registers, not in the memory's address.
   assign fp_match    = fp_valid && issue_va[63:12] == fp_vpage;
   assign fp_load     = want_fetch && !fp_match && !i_fault_now && !i_need_walk;
-  assign fetch_pa    = {fp_ppage, issue_va[11:2], 2'b00};
+  assign fetch_pa    = {fp_ppage, issue_va[11:2], DUAL_ISSUE && issue_va[1], 1'b0};
 
   legend64_tlb #(.N(TLB_ENTRIES)) u_itlb (
       .clk, .flush(tlb_flush), .vpn(fetch_vpn), .hit(itlb_hit), .ppn(itlb_ppn), .perm(itlb_perm),
+      .vpn2(27'b0), .hit2(), .ppn2(), .perm2(),
       .fill(ptw_fill_i), .fill_vpn(ptw_vpn), .fill_ppn(ptw_fill_ppn), .fill_level(ptw_level), .fill_perm(ptw_fill_perm)
   );
 
@@ -904,15 +1229,33 @@ module legend64 #(
   assign bht_cur  = bht[bht_idx];
   assign bht_next = br_taken ? (bht_cur == 2'b11 ? 2'b11 : bht_cur + 2'd1)
                              : (bht_cur == 2'b00 ? 2'b00 : bht_cur - 2'd1);
+  // dual issue: a branch in B trains its own entry; only one of a pair is a conditional branch
+  logic [BHT_BITS-1:0] bht_idx_b, bht_widx;
+  logic [1:0] bht_cur_b, bht_next_b;
+  logic       bht_wsel_b;
+  assign bht_idx_b  = jr_pc[BHT_BITS:1];
+  assign bht_cur_b  = bht[bht_idx_b];
+  assign bht_next_b = b_taken ? (bht_cur_b == 2'b11 ? 2'b11 : bht_cur_b + 2'd1)
+                              : (bht_cur_b == 2'b00 ? 2'b00 : bht_cur_b - 2'd1);
+  assign bht_wsel_b = DUAL_ISSUE && !op_branch;
+  assign bht_widx   = bht_wsel_b ? bht_idx_b : bht_idx;
 
   // The register files and the branch history table are memories: written a word at a time, read
   // by address, and not reset (a RAM has no reset; software and the predictor's training give
   // them their contents).
   always_ff @(posedge clk) begin
-    if (m_done && m_wen)  regs[m_rd]  <= m_wdata;
+    if (m_done && m_wen && !m_shadow) regs[m_rd] <= m_wdata;
+    if (DUAL_ISSUE && m_done && m2_valid && m2_wen) regs_b[m2_rd] <= m2_wdata;
     if (m_done && m_fwen) fregs[m_rd] <= m_wdata;
     // one write, so that the table is a memory with one write port to every synthesis tool
-    if (x_done && op_branch) bht[bht_idx] <= bht_next;
+    if (bht_wsel_b ? (b_go && b_branch) : (x_done && op_branch)) bht[bht_widx] <= bht_wsel_b ? bht_next_b : bht_next;
+  end
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) rf_lvt <= '0;
+    else if (DUAL_ISSUE && m_done) begin
+      if (m_wen && !m_shadow) rf_lvt[m_rd] <= 1'b0;
+      if (m2_valid && m2_wen) rf_lvt[m2_rd] <= 1'b1;
+    end
   end
   // the return address stack is four registers
   always_ff @(posedge clk or negedge rst_n) begin
@@ -941,6 +1284,11 @@ module legend64 #(
       f_pc <= RESET_PC; buf_pc <= RESET_PC; buf_cnt <= '0; buf_flt <= '0; f_halt <= 1'b0;
       pend_fetch <= 1'b0; pend_kill <= 1'b0; pend_fault <= 1'b0; pend_skip <= 1'b0;
       ir_valid <= 1'b0; s_valid <= 1'b0;
+      jr_valid <= 1'b0; t_valid <= 1'b0; pend_n <= '0;
+      ir_ptk <= 1'b0; s_ptk <= 1'b0;
+      jr <= '0; jr_raw <= '0; jr_c <= 1'b0; jr_flt <= '0; jr_pc <= '0; jr_pnpc <= '0; jr_ptk <= 1'b0;
+      t_ir <= '0; t_raw <= '0; t_c <= 1'b0; t_flt <= '0; t_pc <= '0; t_pnpc <= '0; t_ptk <= 1'b0;
+      m2_valid <= 1'b0; m2_wen <= 1'b0; m_ldb <= 1'b0; m2_rd <= '0; m2_val <= '0; m2_pc <= '0; m2_insn <= '0;
       fp_valid <= 1'b0; fp_vpage <= '0; fp_ppage <= '0;
       d_retry <= 1'b0; ea_page <= '0;
       x_state <= X_IDLE;
@@ -972,8 +1320,14 @@ module legend64 #(
     end else begin
       // ---- fetch
       if (fetch_issue || fault_issue) begin
-        pend_fetch <= 1'b1; pend_kill <= 1'b0; pend_fault <= fault_issue; pend_skip <= issue_va[1];
-        f_pc <= {issue_va[63:2], 2'b00} + 64'd4;
+        pend_fetch <= 1'b1; pend_kill <= 1'b0; pend_fault <= fault_issue;
+        if (DUAL_ISSUE) begin
+          pend_n <= f_n;
+          f_pc   <= {issue_va[63:1], 1'b0} + {60'b0, f_n, 1'b0};
+        end else begin
+          pend_skip <= issue_va[1];
+          f_pc <= {issue_va[63:2], 2'b00} + 64'd4;
+        end
       end else begin
         if (pend_fault || imem_rvalid) begin pend_fetch <= 1'b0; pend_kill <= 1'b0; pend_fault <= 1'b0; end
         else if (any_redirect && pend_fetch) pend_kill <= 1'b1;
@@ -995,6 +1349,11 @@ module legend64 #(
       if (any_redirect) begin
         buf_cnt <= '0; buf_flt <= '0;
         buf_pc  <= fetch_va;
+      end else if (DUAL_ISSUE) begin
+        buf_cnt  <= win_cnt - {1'b0, d_sh};
+        buf_data <= win_data >> {d_sh, 4'b0};
+        buf_flt  <= win_flt >> d_sh;
+        if (e_take) buf_pc <= e2_take ? e_b.pnpc : e_len == 2'd2 ? pc_p4 : pc_p2;
       end else begin
         buf_cnt <= cnt_next;
         if (e_take) begin
@@ -1009,7 +1368,17 @@ module legend64 #(
 
       // ---- instruction register
       if (x_redirect) begin
-        ir_valid <= 1'b0; s_valid <= 1'b0;
+        ir_valid <= 1'b0; s_valid <= 1'b0; jr_valid <= 1'b0; t_valid <= 1'b0;
+      end else if (DUAL_ISSUE) begin
+        {ir_valid, jr_valid, s_valid, t_valid} <= {q_nv[0], q_nv[1], q_nv[2], q_nv[3]};
+        ir   <= q_nxt[0].ir; ir_raw <= q_nxt[0].raw; ir_c <= q_nxt[0].c; ir_flt <= q_nxt[0].flt;
+        ir_pc <= q_nxt[0].pc; ir_pnpc <= q_nxt[0].pnpc; ir_ptk <= q_nxt[0].ptk;
+        jr   <= q_nxt[1].ir; jr_raw <= q_nxt[1].raw; jr_c <= q_nxt[1].c; jr_flt <= q_nxt[1].flt;
+        jr_pc <= q_nxt[1].pc; jr_pnpc <= q_nxt[1].pnpc; jr_ptk <= q_nxt[1].ptk;
+        s_ir <= q_nxt[2].ir; s_raw <= q_nxt[2].raw; s_c <= q_nxt[2].c; s_flt <= q_nxt[2].flt;
+        s_pc <= q_nxt[2].pc; s_pnpc <= q_nxt[2].pnpc; s_ptk <= q_nxt[2].ptk;
+        t_ir <= q_nxt[3].ir; t_raw <= q_nxt[3].raw; t_c <= q_nxt[3].c; t_flt <= q_nxt[3].flt;
+        t_pc <= q_nxt[3].pc; t_pnpc <= q_nxt[3].pnpc; t_ptk <= q_nxt[3].ptk;
       end else if (!ir_stays) begin
         if (s_valid) begin
           ir_valid <= 1'b1; s_valid <= 1'b0;
@@ -1076,14 +1445,21 @@ module legend64 #(
         m_valid <= x_done;
         m_wen   <= x_done && x_wen;
         m_fwen  <= x_done && x_fwen;
-        m_load  <= x_done && x_state == X_IDLE && x_is_load;
+        m_load  <= (x_done && x_state == X_IDLE && x_is_load) || (b_go && b_load);
         m_box   <= op_loadfp;
         m_rd    <= rd;
         m_val   <= x_val;
-        m_f3    <= f3;
-        m_off   <= ea[2:0];
+        m_f3    <= b_msel ? b_f3 : f3;
+        m_off   <= b_msel ? b_ea[2:0] : ea[2:0];
         m_pc    <= ir_pc;
         m_insn  <= ir_raw;
+        m2_valid <= b_go;
+        m2_wen   <= b_go && b_wen;
+        m_ldb    <= b_go && b_load;
+        m2_rd    <= b_rd;
+        m2_val   <= b_val;
+        m2_pc    <= jr_pc;
+        m2_insn  <= jr_raw;
       end
 
       // ---- X multi-cycle state
@@ -1128,7 +1504,7 @@ module legend64 #(
       // ---- architectural updates at the commit point
       mcycle <= mcycle + 64'd1;
       if (x_done) begin
-        minstret <= minstret + 64'd1;
+        minstret <= minstret + (b_go ? 64'd2 : 64'd1);
         if (is_lr) begin resv_valid <= 1'b1; resv_addr <= ea; end
         if (is_sc) resv_valid <= 1'b0;
         if (fp_any) begin

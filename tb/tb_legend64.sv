@@ -8,18 +8,21 @@
 // in the memory's answer path would cost in cycles.
 `timescale 1ns / 1ps
 
-module tb;
+module tb #(
+    parameter bit DUAL_ISSUE = 1'b0
+);
   logic clk = 0, rst_n = 0;
   always #5 clk = ~clk;
 
   logic        imem_req, imem_gnt, imem_rvalid = 0, dmem_req, dmem_we, dmem_gnt, dmem_rvalid = 0;
   logic [63:0] imem_addr, dmem_addr, dmem_wdata, dmem_rdata;
-  logic [31:0] imem_rdata;
+  logic [63:0] imem_rdata;
+  logic        imem_short;
   logic [7:0]  dmem_be;
-  logic        tr_valid, tr_wen, tr_fwen;
-  logic [63:0] tr_pc, tr_wdata;
-  logic [31:0] tr_insn;
-  logic [4:0]  tr_rd;
+  logic        tr_valid, tr_wen, tr_fwen, tr2_valid, tr2_wen;
+  logic [63:0] tr_pc, tr_wdata, tr2_pc, tr2_wdata;
+  logic [31:0] tr_insn, tr2_insn;
+  logic [4:0]  tr_rd, tr2_rd;
   logic        tr_trap, tr_trap_late, trap_pending = 0;
   logic [63:0] tr_cause, tr_epc, tr_tval, pend_cause, pend_epc, pend_tval;
   logic        msip = 0;
@@ -29,19 +32,20 @@ module tb;
   logic        sext = 0;
   logic [31:0] sext_cnt = 0;
 
-  legend64 uut (
+  legend64 #(.DUAL_ISSUE(DUAL_ISSUE)) uut (
       .clk, .rst_n,
-      .imem_req, .imem_addr, .imem_gnt, .imem_rvalid, .imem_rdata,
+      .imem_req, .imem_addr, .imem_gnt, .imem_rvalid, .imem_rdata, .imem_short,
       .dmem_req, .dmem_we, .dmem_addr, .dmem_wdata, .dmem_be, .dmem_gnt, .dmem_rvalid, .dmem_rdata,
       .irq_m_ext(1'b0), .irq_m_timer(mtime >= mtimecmp), .irq_m_soft(msip), .irq_s_ext(sext), .time_i(mtime),
       .tr_valid, .tr_pc, .tr_insn, .tr_wen, .tr_fwen, .tr_rd, .tr_wdata,
+      .tr2_valid, .tr2_pc, .tr2_insn, .tr2_wen, .tr2_rd, .tr2_wdata,
       .tr_trap, .tr_trap_late, .tr_cause, .tr_epc, .tr_tval
   );
 
   localparam int AW = 21;  // 64-bit words
   logic [63:0] memory[1 << AW];
-  longint cycles = 0, retired = 0, max_cycles = 500_000_000;
-  bit jitter, quiet;
+  longint cycles = 0, retired = 0, pairs = 0, max_cycles = 500_000_000;
+  bit jitter, quiet, ishort;
   int ilat = 0, dlat = 0;
   int trace_fd = 0;
   string hex, trace_file;
@@ -50,6 +54,23 @@ module tb;
   function automatic logic in_ram(input logic [63:0] addr);
     return addr[63:AW+3] == (64'h8000_0000 >> (AW + 3));
   endfunction
+  // What an instruction fetch returns. Single issue: the aligned 32-bit word. Dual issue: the
+  // parcels from the address to the end of the 64-byte line (with +ishort: of the 8-byte word),
+  // four at most; the places past that hold noise, which the core must not use.
+  function automatic logic [63:0] rd_insn(input logic [63:0] addr);
+    logic [63:0] r, w, a;
+    if (!DUAL_ISSUE) return {32'b0, addr[2] ? 32'(rd_word(addr) >> 32) : 32'(rd_word(addr))};
+    r = {$urandom, $urandom};
+    for (int i = 0; i < 4; i++) begin
+      a = {addr[63:1], 1'b0} + 64'(2 * i);
+      if (ishort ? a[63:3] == addr[63:3] : a[63:6] == addr[63:6]) begin
+        w = rd_word(a);
+        r[16*i+:16] = w[16*a[2:1]+:16];
+      end
+    end
+    return r;
+  endfunction
+  assign imem_short = ishort;
   function automatic logic [63:0] rd_word(input logic [63:0] addr);
     if (in_ram(addr)) return memory[addr[AW+2:3]];
     if (addr[63:3] == 61'h0200_bff8 >> 3) return mtime;
@@ -59,7 +80,8 @@ module tb;
   endfunction
 
   task automatic finish_sim(input logic [63:0] code, input string why);
-    $display("\n@@ %s code=%0d cycles=%0d instret=%0d", why, code, cycles, retired);
+    if (DUAL_ISSUE) $display("\n@@ %s code=%0d cycles=%0d instret=%0d pairs=%0d", why, code, cycles, retired, pairs);
+    else            $display("\n@@ %s code=%0d cycles=%0d instret=%0d", why, code, cycles, retired);
     if (trace_fd != 0) $fclose(trace_fd);
     $finish;
   endtask
@@ -88,6 +110,7 @@ module tb;
     if (!$value$plusargs("hex=%s", hex)) $fatal(1, "need +hex=<file>");
     $readmemh(hex, memory);
     jitter = $test$plusargs("jitter");
+    ishort = $test$plusargs("ishort");
     void'($value$plusargs("ilat=%d", ilat));
     void'($value$plusargs("dlat=%d", dlat));
     quiet  = $test$plusargs("quiet");
@@ -117,14 +140,14 @@ module tb;
     if (i_pend) begin
       if (i_cnt == 0) begin
         imem_rvalid <= 1; i_pend <= 0;
-        imem_rdata <= i_addr[2] ? 32'(rd_word(i_addr) >> 32) : 32'(rd_word(i_addr));
+        imem_rdata <= rd_insn(i_addr);
       end else i_cnt <= i_cnt - 1;
     end
     if (rst_n && imem_req && imem_gnt) begin
       d = jitter ? $urandom_range(0, 2) : ilat;
       if (d == 0) begin
         imem_rvalid <= 1;
-        imem_rdata <= imem_addr[2] ? 32'(rd_word(imem_addr) >> 32) : 32'(rd_word(imem_addr));
+        imem_rdata <= rd_insn(imem_addr);
       end else begin
         i_pend <= 1; i_cnt <= 2'(d - 1); i_addr <= imem_addr;
       end
@@ -155,8 +178,13 @@ module tb;
         if (tr_wen)       $fwrite(trace_fd, "%016x %08x x%0d %016x\n", tr_pc, tr_insn, tr_rd, tr_wdata);
         else if (tr_fwen) $fwrite(trace_fd, "%016x %08x f%0d %016x\n", tr_pc, tr_insn, tr_rd, tr_wdata);
         else              $fwrite(trace_fd, "%016x %08x\n", tr_pc, tr_insn);
+        if (tr2_valid) begin
+          if (tr2_wen) $fwrite(trace_fd, "%016x %08x x%0d %016x\n", tr2_pc, tr2_insn, tr2_rd, tr2_wdata);
+          else         $fwrite(trace_fd, "%016x %08x\n", tr2_pc, tr2_insn);
+        end
         if (trap_pending) $fwrite(trace_fd, "T %016x %016x %016x\n", pend_epc, pend_cause, pend_tval);
       end
+      if (tr2_valid) begin retired <= retired + 2; pairs <= pairs + 1; end
       trap_pending <= 0;
     end
     // a trap is reported after any older instruction that has not retired yet
