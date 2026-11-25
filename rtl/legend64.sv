@@ -113,7 +113,10 @@ module legend64 #(
     parameter int unsigned BHT_BITS = 9,
     parameter int          TLB_ENTRIES = 8,     // each of the two TLBs; a power of two
     // Two instructions per cycle (see "dual issue" below). 0: the single-issue core.
-    parameter bit          DUAL_ISSUE = 1'b0
+    parameter bit          DUAL_ISSUE = 1'b0,
+    // With dual issue: a second instruction that reads what the first writes goes with it and
+    // is executed one stage later (see "late ALU" below). 0: such pairs go one at a time.
+    parameter bit          LATE_ALU   = 1'b1
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -213,6 +216,15 @@ module legend64 #(
   logic [4:0]  m2_rd;
   logic [63:0] m2_val, m2_pc;
   logic [31:0] m2_insn;
+  // Late ALU: one of the two instructions in M (m_late: the first, m2_late: the second) is
+  // still to be executed, there, from l_ir, l_a and l_b. m_lbr: it is a conditional branch,
+  // predicted l_ptk; the other way leads to l_alt.
+  logic        m_late, m2_late, m_lbr, l_ptk;
+  logic [1:0]  l_ctr;
+  logic [BHT_BITS-1:0] l_bidx;
+  logic [31:0] l_ir;
+  logic [63:0] l_a, l_b, l_alt, late_out;
+  logic        l_taken, l_mis, x_hold, m2_kill;
 
   // Dual issue writes two registers a cycle. Each write port has its own memory (regs, regs_b)
   // and rf_lvt says which of the two holds a register's latest value.
@@ -326,13 +338,13 @@ module legend64 #(
   // ------------------------------------------------------------------ X: operands
   logic [63:0] rs1v, rs2v, fa, fb, fc;
   logic        m_fwd_x, m_fwd_f, x_hazard;
-  logic        m2_fwd, m_lda, m_ldb_w;
+  logic        m2_fwd, m_lda, m_ldb_w, x_hazard_raw;
   logic [63:0] rf_a1, rf_a2, rf_b1, rf_b2;
   assign rf_a1 = (DUAL_ISSUE && rf_lvt[rs1]) ? regs_b[rs1] : regs[rs1];
   assign rf_a2 = (DUAL_ISSUE && rf_lvt[rs2]) ? regs_b[rs2] : regs[rs2];
-  assign m_fwd_x = m_valid && m_wen && !(m_load && !m_ldb);
+  assign m_fwd_x = m_valid && m_wen && !(m_load && !m_ldb) && !m_late;
   assign m_fwd_f = m_valid && m_fwen && !m_load;
-  assign m2_fwd  = m2_valid && m2_wen && !m_ldb;
+  assign m2_fwd  = m2_valid && m2_wen && !m_ldb && !m2_late;
   assign rs1v = rs1 == 5'd0 ? 64'd0 : (m2_fwd && m2_rd == rs1) ? m2_val : (m_fwd_x && m_rd == rs1) ? m_val : rf_a1;
   assign rs2v = rs2 == 5'd0 ? 64'd0 : (m2_fwd && m2_rd == rs2) ? m2_val : (m_fwd_x && m_rd == rs2) ? m_val : rf_a2;
   assign fa = (m_fwd_f && m_rd == rs1) ? m_val : fregs[rs1];
@@ -341,8 +353,37 @@ module legend64 #(
   // a load still in M has no value to bypass: wait for it to reach the register file
   assign m_lda   = m_valid && m_load && !m_ldb && (m_wen || m_fwen);
   assign m_ldb_w = m2_valid && m_ldb && m2_wen;
-  assign x_hazard = (m_lda && (m_rd == rs1 || m_rd == rs2 || m_rd == rs3)) ||
-                    (m_ldb_w && (m2_rd == rs1 || m2_rd == rs2 || m2_rd == rs3));
+  // nor has an instruction that M's late ALU is executing
+  logic a_use1, a_use2, a_use3, m_lw, m2_lw;
+  assign a_use1 = !(op_lui || op_auipc || op_jal);
+  assign a_use2 = op_op || op_op32 || op_branch || op_store || op_storefp || op_amo || op_fp || op_fma;
+  assign a_use3 = op_fma;
+  assign m_lw   = m_valid && m_late && m_wen;
+  assign m2_lw  = m2_valid && m2_late && m2_wen;
+  assign x_hazard_raw = (m_lda && (m_rd == rs1 || m_rd == rs2 || m_rd == rs3)) ||
+                        (m_ldb_w && (m2_rd == rs1 || m2_rd == rs2 || m2_rd == rs3)) ||
+                        (m_lw && ((a_use1 && m_rd == rs1) || (a_use2 && m_rd == rs2) || (a_use3 && m_rd == rs3))) ||
+                        (m2_lw && ((a_use1 && m2_rd == rs1) || (a_use2 && m2_rd == rs2) || (a_use3 && m2_rd == rs3)));
+
+  // ------------------------------------------------------------------ late ALU: who provides an operand
+  // (dual issue) An integer register whose newest value is still being made in M: by a load
+  // (the data arrives during this cycle) or by the late ALU. Such a value cannot be used in X
+  // without putting two operations in one cycle, but it can be registered at the end of the
+  // cycle. An ALU operation or a conditional branch that needs one therefore does not wait in
+  // X: it goes on to M as a late instruction with its operands registered (l_a, l_b) and is
+  // executed there, by the late ALU, one stage later. M holds at most one late instruction.
+  function automatic logic [1:0] m_kind(input logic [4:0] r);   // {a load's data, the late ALU's result}
+    if (m2_valid && m2_wen && m2_rd == r)    return {m_ldb, m2_late};
+    else if (m_valid && m_wen && m_rd == r)  return {m_load && !m_ldb, m_late};
+    else                                     return 2'b00;
+  endfunction
+  logic [1:0] a_k1, a_k2;
+  logic       a_latable, a_late;
+  assign a_k1 = a_use1 ? m_kind(rs1) : 2'b00;
+  assign a_k2 = a_use2 ? m_kind(rs2) : 2'b00;
+  assign a_latable = DUAL_ISSUE && LATE_ALU && ir_flt == 2'd0 && legal && (is_alu || op_branch);
+  assign a_late    = a_latable && (|a_k1 || |a_k2);
+  assign x_hazard  = !a_latable && x_hazard_raw;
 
   logic [63:0] imm_i, imm_s, imm_b, imm_u, imm_j;
   assign imm_i = {{52{ir[31]}}, ir[31:20]};
@@ -623,7 +664,13 @@ module legend64 #(
   logic [63:0] irq_pend, irq_m, irq_s, trap_cause, trap_tval, trap_target;
   logic [3:0]  irq_code;
   assign m_free  = !m_valid || !m_load || dmem_rvalid;
-  assign x_exec  = ir_valid && !x_hazard;
+  // While a late branch is in M, what is in X is younger than it and may be on the wrong path.
+  // The late branch's comparison is made from registers (l_a, l_b) early in the cycle: if it
+  // was mispredicted, X does nothing in this cycle, and the redirect that goes with it (l_mis)
+  // empties X at the end of it.
+  assign x_hold  = m_valid && m_lbr && (l_taken != l_ptk);
+  assign m2_kill = m2_valid && m_late && m_lbr && (l_taken != l_ptk);
+  assign x_exec  = ir_valid && !x_hazard && !x_hold;
   assign x_first = x_exec && x_state == X_IDLE && !fpu_busy;   // nothing started yet for this instruction
 
   assign irq_pend = mip_r & mie_r;
@@ -766,7 +813,14 @@ module legend64 #(
   // fence.i, sfence.vma, any CSR access, and the privilege returns. Plain fence (which
   // includes the pause hint) is a no-op.
   assign x_refetch  = (op_miscmem && f3[0]) || is_sfence || is_csr || is_mret || is_sret;
-  assign x_redirect = x_trap || (x_done_nm && (x_npc != ir_pnpc || x_refetch));
+  // a late branch (a_late) resolves in M, not here
+  assign x_redirect = x_trap || (x_done_nm && !a_late && (x_npc != ir_pnpc || x_refetch));
+  // The late branch in M resolves as it leaves. Mispredicted, it takes everything younger with
+  // it: the fetch is redirected to l_alt, and X has been held in this cycle (x_hold).
+  // (It is the youngest instruction in M: nothing is paired behind a late branch.)
+  assign late_out = alu_fn(l_ir, l_a, l_b);
+  assign l_taken  = br_fn(l_ir[14:12], l_a, l_b);
+  assign l_mis    = m_done && m_lbr && (l_taken != l_ptk);
   assign tlb_flush  = !rst_n || (x_done_nm && (is_sfence || (is_csr && csr_write && csr_addr == 12'h180)));
 
   // ------------------------------------------------------------------ X: the second instruction of a pair
@@ -778,9 +832,9 @@ module legend64 #(
   // A may be: lui, auipc, an ALU operation, a multiply, jal, jalr, a conditional branch, an
   // integer load or store. B may be: lui, auipc, an ALU operation, jal, a conditional branch, an
   // integer load or store. Not together: two memory accesses; two conditional branches (one
-  // write to the history table); a memory access in B behind a jump or branch in A (the data
-  // port's request would wait for A's branch to resolve). B must not read what A writes, its
-  // prediction must have been right, and its translation must be in the TLB.
+  // write to the history table); a memory access in B behind jalr in A (the data port's request
+  // would wait for the comparison of A's target). B must not read what A writes (but see the
+  // late ALU), its prediction must have been right, and its translation must be in the TLB.
   function automatic logic [63:0] alu_fn(input logic [31:0] i, input logic [63:0] a, input logic [63:0] r2);
     logic        imm, w, arith;
     logic [63:0] b, add, sh_in, sh_l, sh_r, raw;
@@ -862,9 +916,26 @@ module legend64 #(
   assign a_kind = x_ok && (op_lui || op_auipc || op_jal || op_jalr || op_branch || op_load || op_store || is_alu || is_mul);
   assign a_ctl  = op_jal || op_jalr || op_branch;
   assign a_mem  = op_load || op_store;
-  assign b_dep  = x_wen && ((b_use1 && rd == b_rs1) || (b_use2 && rd == b_rs2));
+  // Late ALU. B reads what A writes (dep_a*), or a value still being made in M (b_k*): those
+  // exist at the end of this cycle, not during it. If B is an ALU operation or a conditional
+  // branch it goes to M all the same, as a late instruction, and is executed there a cycle
+  // after A. A's value must exist by then: A is neither a load nor late itself. One late
+  // instruction a pair. Behind a late branch in A, B may be anything but a memory access: it
+  // sits in M beside the branch, and if the branch was mispredicted it is dropped there
+  // (m2_kill) before it has written its register.
+  logic       dep_a1, dep_a2, b_latable, b_late;
+  logic [1:0] b_k1, b_k2;
+  assign dep_a1 = x_wen && b_use1 && rd == b_rs1;
+  assign dep_a2 = x_wen && b_use2 && rd == b_rs2;
+  assign b_k1   = (b_use1 && !dep_a1) ? m_kind(b_rs1) : 2'b00;
+  assign b_k2   = (b_use2 && !dep_a2) ? m_kind(b_rs2) : 2'b00;
+  assign b_dep  = dep_a1 || dep_a2;
+  assign b_latable = LATE_ALU && (b_opimm || b_opimm32 || b_op || b_op32 || b_branch);
+  assign b_late = b_latable && (dep_a1 || dep_a2 || |b_k1 || |b_k2);
   assign pair_static = DUAL_ISSUE && jr_valid && jr_flt == 2'd0 && b_kind && a_kind &&
-                       !(a_mem && b_mem) && !(a_ctl && b_mem) && !(op_branch && b_branch) && !b_dep;
+                       !(a_mem && b_mem) && !(op_jalr && b_mem) && !(op_branch && b_branch && !b_late) &&
+                       (!b_dep || (b_latable && !op_load)) &&
+                       !(a_late && (b_late || (op_branch && b_mem)));
 
   // operands: the same bypass as A's
   logic [63:0] b_rs1v, b_rs2v, b_imm_i, b_imm_s, b_imm_u, b_val, b_ea, b_paddr;
@@ -873,8 +944,8 @@ module legend64 #(
   assign rf_b2  = !DUAL_ISSUE ? 64'd0 : rf_lvt[b_rs2] ? regs_b[b_rs2] : regs[b_rs2];
   assign b_rs1v = b_rs1 == 5'd0 ? 64'd0 : (m2_fwd && m2_rd == b_rs1) ? m2_val : (m_fwd_x && m_rd == b_rs1) ? m_val : rf_b1;
   assign b_rs2v = b_rs2 == 5'd0 ? 64'd0 : (m2_fwd && m2_rd == b_rs2) ? m2_val : (m_fwd_x && m_rd == b_rs2) ? m_val : rf_b2;
-  assign b_hazard = (m_lda && m_wen && ((b_use1 && m_rd == b_rs1) || (b_use2 && m_rd == b_rs2))) ||
-                    (m_ldb_w && ((b_use1 && m2_rd == b_rs1) || (b_use2 && m2_rd == b_rs2)));
+  // an operand still being made in M: B must wait unless it can go late
+  assign b_hazard = (|b_k1 || |b_k2) && !b_latable;
   assign b_imm_i = {{52{jr[31]}}, jr[31:20]};
   assign b_imm_s = {{52{jr[31]}}, jr[31:25], jr[11:7]};
   assign b_imm_u = {{32{jr[31]}}, jr[31:12], 12'b0};
@@ -883,6 +954,10 @@ module legend64 #(
   // a branch in B was predicted taken or not (jr_ptk); if that was wrong it resolves from ir
   assign b_taken = br_fn(b_f3, b_rs1v, b_rs2v);
   assign b_mis   = b_branch && (b_taken != jr_ptk);
+  // where a late branch goes if its prediction was wrong
+  logic [63:0] b_alt;
+  assign b_alt   = jr_ptk ? jr_pc + (jr_c ? 64'd2 : 64'd4)
+                          : jr_pc + {{51{jr[31]}}, jr[31], jr[7], jr[30:25], jr[11:8], 1'b0};
 
   // B's memory access: its own address adder and its own lookup in the data TLB. No walk, no
   // retry for an offset that carries into the page number, no fault: any of those and B waits.
@@ -907,12 +982,16 @@ module legend64 #(
     endcase
   end
   assign b_mem_ok = !b_misal && (!d_xlate || (!b_cross && b_tlb_hit && b_perm_ok && !b_noncanon));
-  // The data port carries B's access when A has none. A is then one of lui, auipc, ALU or
-  // multiply: it completes without the data port (x_done_nm) and cannot redirect.
+  // The data port carries B's access when A has none. A then completes without the data port
+  // (x_done_nm). If A is a conditional branch, B's request waits for A's comparison, against
+  // the predicted direction and not the predicted address (a_brmis: one bit more than the
+  // comparison itself); jal was predicted right in D; nothing else that A may be redirects.
+  logic a_brmis;
+  assign a_brmis = op_branch && (a_late || br_taken != ir_ptk);
   assign b_msel = DUAL_ISSUE && jr_valid && b_mem && !x_mem_any;
-  assign b_req  = pair_static && b_mem && !b_hazard && b_mem_ok && !ptw_busy && x_done_nm;
+  assign b_req  = pair_static && b_mem && !b_hazard && b_mem_ok && !ptw_busy && x_done_nm && !a_brmis;
   assign b_go   = pair_static && !b_hazard &&
-                  (b_mem ? (b_req && dmem_gnt) : (!b_mis && x_done && !x_redirect));
+                  (b_mem ? (b_req && dmem_gnt) : ((b_late || !b_mis) && x_done && !x_redirect));
 
   // value and destination handed to M
   logic        x_wen, x_fwen, x_is_load;
@@ -951,12 +1030,12 @@ module legend64 #(
   end
   logic [63:0] m2_wdata;
   logic        m_shadow;
-  assign m_wdata  = (m_load && !m_ldb) ? ld_data : m_val;
-  assign m2_wdata = m_ldb ? ld_data : m2_val;
+  assign m_wdata  = (m_load && !m_ldb) ? ld_data : m_late ? late_out : m_val;
+  assign m2_wdata = m_ldb ? ld_data : m2_late ? late_out : m2_val;
   assign m_done   = m_valid && m_free;
   // both of a pair write the same register: the second one's value is the register's
   assign m_shadow = m2_valid && m2_wen && m2_rd == m_rd;
-  assign tr2_valid = m_done && m2_valid;
+  assign tr2_valid = m_done && m2_valid && !m2_kill;
   assign tr2_pc    = m2_pc;
   assign tr2_insn  = m2_insn;
   assign tr2_wen   = m2_wen;
@@ -1178,11 +1257,11 @@ module legend64 #(
   // A redirect from X waits one cycle: its target goes to f_pc and is fetched from there. So the
   // address issued (issue_va) comes from D and F alone, a fetch after a change of privilege or
   // translation state is translated with the new state, and X's late signals end in registers.
-  assign any_redirect = x_redirect || d_redirect;
+  assign any_redirect = x_redirect || l_mis || d_redirect;
   // A redirect from D waits a cycle too: the address issued is f_pc, a register, and the word
   // that has just arrived decides only what is loaded into registers.
   assign issue_va     = f_pc;
-  assign fetch_va     = x_redirect ? (x_trap ? trap_target : x_npc) : d_redirect ? e_pnpc : f_pc;
+  assign fetch_va     = l_mis ? l_alt : x_redirect ? (x_trap ? trap_target : x_npc) : d_redirect ? e_pnpc : f_pc;
   assign cnt_next     = win_cnt - (e_take ? {1'b0, e_len} : 3'd0);
   assign slot_free    = !pend_fetch || pend_fault || imem_rvalid;
   // Dual issue: room for four parcels more, counted as if D took A alone. Whether B is taken
@@ -1238,23 +1317,31 @@ module legend64 #(
   assign bht_next_b = b_taken ? (bht_cur_b == 2'b11 ? 2'b11 : bht_cur_b + 2'd1)
                               : (bht_cur_b == 2'b00 ? 2'b00 : bht_cur_b - 2'd1);
   assign bht_wsel_b = DUAL_ISSUE && !op_branch;
-  assign bht_widx   = bht_wsel_b ? bht_idx_b : bht_idx;
+  // a late branch trains its entry as it leaves M, from the counter it read in X; a branch
+  // completing in X in that cycle goes untrained
+  logic       bht_wsel_l, bht_we;
+  logic [1:0] bht_wd;
+  assign bht_wsel_l = m_valid && m_lbr;
+  assign bht_widx   = bht_wsel_l ? l_bidx : bht_wsel_b ? bht_idx_b : bht_idx;
+  assign bht_we     = bht_wsel_l ? m_done : bht_wsel_b ? (b_go && b_branch && !b_late) : (x_done && op_branch && !a_late);
+  assign bht_wd     = bht_wsel_l ? (l_taken ? (l_ctr == 2'b11 ? 2'b11 : l_ctr + 2'd1) : (l_ctr == 2'b00 ? 2'b00 : l_ctr - 2'd1))
+                    : bht_wsel_b ? bht_next_b : bht_next;
 
   // The register files and the branch history table are memories: written a word at a time, read
   // by address, and not reset (a RAM has no reset; software and the predictor's training give
   // them their contents).
   always_ff @(posedge clk) begin
     if (m_done && m_wen && !m_shadow) regs[m_rd] <= m_wdata;
-    if (DUAL_ISSUE && m_done && m2_valid && m2_wen) regs_b[m2_rd] <= m2_wdata;
+    if (DUAL_ISSUE && m_done && m2_valid && m2_wen && !m2_kill) regs_b[m2_rd] <= m2_wdata;
     if (m_done && m_fwen) fregs[m_rd] <= m_wdata;
     // one write, so that the table is a memory with one write port to every synthesis tool
-    if (bht_wsel_b ? (b_go && b_branch) : (x_done && op_branch)) bht[bht_widx] <= bht_wsel_b ? bht_next_b : bht_next;
+    if (bht_we) bht[bht_widx] <= bht_wd;
   end
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) rf_lvt <= '0;
     else if (DUAL_ISSUE && m_done) begin
       if (m_wen && !m_shadow) rf_lvt[m_rd] <= 1'b0;
-      if (m2_valid && m2_wen) rf_lvt[m2_rd] <= 1'b1;
+      if (m2_valid && m2_wen && !m2_kill) rf_lvt[m2_rd] <= 1'b1;
     end
   end
   // the return address stack is four registers
@@ -1289,6 +1376,8 @@ module legend64 #(
       jr <= '0; jr_raw <= '0; jr_c <= 1'b0; jr_flt <= '0; jr_pc <= '0; jr_pnpc <= '0; jr_ptk <= 1'b0;
       t_ir <= '0; t_raw <= '0; t_c <= 1'b0; t_flt <= '0; t_pc <= '0; t_pnpc <= '0; t_ptk <= 1'b0;
       m2_valid <= 1'b0; m2_wen <= 1'b0; m_ldb <= 1'b0; m2_rd <= '0; m2_val <= '0; m2_pc <= '0; m2_insn <= '0;
+      m_late <= 1'b0; m2_late <= 1'b0; m_lbr <= 1'b0; l_ptk <= 1'b0; l_ctr <= '0; l_bidx <= '0; l_ir <= '0;
+      l_a <= '0; l_b <= '0; l_alt <= '0;
       fp_valid <= 1'b0; fp_vpage <= '0; fp_ppage <= '0;
       d_retry <= 1'b0; ea_page <= '0;
       x_state <= X_IDLE;
@@ -1367,7 +1456,7 @@ module legend64 #(
       end
 
       // ---- instruction register
-      if (x_redirect) begin
+      if (x_redirect || l_mis) begin
         ir_valid <= 1'b0; s_valid <= 1'b0; jr_valid <= 1'b0; t_valid <= 1'b0;
       end else if (DUAL_ISSUE) begin
         {ir_valid, jr_valid, s_valid, t_valid} <= {q_nv[0], q_nv[1], q_nv[2], q_nv[3]};
@@ -1456,6 +1545,28 @@ module legend64 #(
         m2_valid <= b_go;
         m2_wen   <= b_go && b_wen;
         m_ldb    <= b_go && b_load;
+        m_late   <= x_done && a_late;
+        m2_late  <= b_go && b_late;
+        m_lbr    <= (x_done && a_late && op_branch) || (b_go && b_late && b_branch);
+        // the late instruction's operands: what is being made in M as it leaves, A's result, or
+        // what was read in X
+        if (a_late) begin
+          l_ir   <= ir;
+          l_ptk  <= ir_ptk;
+          l_ctr  <= bht_cur;
+          l_bidx <= bht_idx;
+          l_alt  <= ir_ptk ? pc_next : pc_target;
+          l_a    <= a_k1[0] ? late_out : a_k1[1] ? ld_data : rs1v;
+          l_b    <= a_k2[0] ? late_out : a_k2[1] ? ld_data : rs2v;
+        end else begin
+          l_ir   <= jr;
+          l_ptk  <= jr_ptk;
+          l_ctr  <= bht_cur_b;
+          l_bidx <= bht_idx_b;
+          l_alt  <= b_alt;
+          l_a    <= dep_a1 ? x_val : b_k1[0] ? late_out : b_k1[1] ? ld_data : b_rs1v;
+          l_b    <= dep_a2 ? x_val : b_k2[0] ? late_out : b_k2[1] ? ld_data : b_rs2v;
+        end
         m2_rd    <= b_rd;
         m2_val   <= b_val;
         m2_pc    <= jr_pc;
@@ -1503,6 +1614,7 @@ module legend64 #(
 
       // ---- architectural updates at the commit point
       mcycle <= mcycle + 64'd1;
+      if (m_done && m2_kill) minstret <= minstret - 64'd1;   // counted in X, dropped in M; X is held
       if (x_done) begin
         minstret <= minstret + (b_go ? 64'd2 : 64'd1);
         if (is_lr) begin resv_valid <= 1'b1; resv_addr <= ea; end

@@ -9,7 +9,8 @@
 `timescale 1ns / 1ps
 
 module tb #(
-    parameter bit DUAL_ISSUE = 1'b0
+    parameter bit DUAL_ISSUE = 1'b0,
+    parameter bit LATE_ALU   = 1'b1
 );
   logic clk = 0, rst_n = 0;
   always #5 clk = ~clk;
@@ -32,7 +33,7 @@ module tb #(
   logic        sext = 0;
   logic [31:0] sext_cnt = 0;
 
-  legend64 #(.DUAL_ISSUE(DUAL_ISSUE)) uut (
+  legend64 #(.DUAL_ISSUE(DUAL_ISSUE), .LATE_ALU(LATE_ALU)) uut (
       .clk, .rst_n,
       .imem_req, .imem_addr, .imem_gnt, .imem_rvalid, .imem_rdata, .imem_short,
       .dmem_req, .dmem_we, .dmem_addr, .dmem_wdata, .dmem_be, .dmem_gnt, .dmem_rvalid, .dmem_rdata,
@@ -193,5 +194,46 @@ module tb #(
       else if (trace_fd != 0) $fwrite(trace_fd, "T %016x %016x %016x\n", tr_epc, tr_cause, tr_tval);
     end
     if (cycles > max_cycles) finish_sim(64'hffff_fffe, "timeout");
+  end
+
+  // +stats: where the cycles go. Every cycle is counted once: by what X completed, and if it
+  // completed one instruction with a second waiting, or none, by the first reason found.
+  bit stats;
+  longint st[24];
+  initial stats = $test$plusargs("stats");
+  always @(posedge clk) if (stats && rst_n) begin
+    if (uut.x_done && uut.b_go)        st[0]++;
+    else if (uut.x_done) begin
+      if (!uut.jr_valid)               st[1]++;
+      else if (!uut.a_kind)            st[2]++;
+      else if (!uut.b_kind)            st[3]++;
+      else if (uut.b_dep && !(uut.b_latable && !uut.op_load)) st[4]++;
+      else if (uut.a_mem && uut.b_mem) st[5]++;
+      else if (uut.op_jalr && uut.b_mem) st[6]++;
+      else if (uut.op_branch && uut.b_branch) st[7]++;
+      else if (uut.x_redirect)         st[8]++;
+      else if (uut.b_hazard)           st[9]++;
+      else if (uut.b_mis)              st[10]++;
+      else if (uut.a_late)             st[2]++;
+      else                             st[11]++;
+    end
+    else if (uut.x_trap)               st[12]++;
+    else if (uut.ir_valid && uut.x_hold) st[19]++;
+    else if (uut.ir_valid && (uut.m2_lw || uut.m_lw) && !(uut.m_lda && (uut.m_rd == uut.rs1 || uut.m_rd == uut.rs2)) && uut.x_hazard) st[20]++;
+    else if (!uut.ir_valid)            st[13]++;
+    else if (uut.x_hazard)             st[14]++;
+    else if (uut.x_state != 0)         st[15]++;
+    else                               st[16]++;
+    if (uut.x_redirect)                st[17]++;
+    if (uut.d_redirect && !uut.x_redirect) st[18]++;
+    if (uut.l_mis)                     st[21]++;
+    if (uut.x_done && uut.b_go && uut.b_late) st[22]++;
+    if (uut.x_done && uut.a_late)     st[23]++;
+  end
+  final if (stats) begin
+    $display("@@ stats: pair %0d | single: no second %0d, first late and second cannot go %0d, second not pairable %0d, dependent %0d, two memory %0d, memory behind jalr %0d, two branches %0d, first redirects %0d, second waits for a load %0d, second mispredicted %0d, other %0d",
+             st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7], st[8], st[9], st[10], st[11]);
+    $display("@@ stats: none: trap %0d, X empty %0d, waits for a load %0d, waits for the late ALU %0d, held behind a late branch %0d, multi-cycle %0d, other %0d | redirects from X %0d, from D %0d, late %0d | late: second %0d, first %0d",
+             st[12], st[13], st[14], st[20], st[19], st[15], st[16], st[17], st[18], st[21], st[22], st[23]);
   end
 endmodule
