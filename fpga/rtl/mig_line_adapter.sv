@@ -9,7 +9,7 @@ module mig_line_adapter #(
     input  logic                 ui_clk,
     input  logic                 ui_rst,
 
-    input  logic                 req,        // asynchronous, level
+    input  logic                 req,        // asynchronous; each change of level is a request
     input  logic                 we,
     input  logic [LINE_BITS-1:0] line,
     input  logic [511:0]         wdata,
@@ -28,9 +28,10 @@ module mig_line_adapter #(
     input  logic                 app_rdy,
     input  logic                 app_wdf_rdy
 );
-  typedef enum logic [1:0] {A_IDLE, A_CMD, A_WAIT, A_ACK} astate_e;
+  // two-phase handshake (see legend_cache): a change of req is a request, a change of ack the answer
+  typedef enum logic [1:0] {A_IDLE, A_CMD, A_WAIT} astate_e;
   astate_e state;
-  logic req_s1, req_s2, cmd_done, wdf_done, we_q;
+  logic req_s1, req_s2, req_seen, cmd_done, wdf_done, we_q;
 
   assign app_addr     = APP_AW'({line, 3'b000});   // the interface counts 64-bit words
   assign app_cmd      = we_q ? 3'b000 : 3'b001;
@@ -39,30 +40,34 @@ module mig_line_adapter #(
   assign app_wdf_end  = app_wdf_wren;
   assign app_wdf_data = wdata;
   assign app_wdf_mask = '0;
-  assign ack          = state == A_ACK;
 
   always_ff @(posedge ui_clk) begin
     req_s1 <= req;
     req_s2 <= req_s1;
     if (ui_rst) begin
       state <= A_IDLE;
-      req_s1 <= 1'b0; req_s2 <= 1'b0; we_q <= 1'b0; cmd_done <= 1'b0; wdf_done <= 1'b0; rdata <= '0;
+      req_seen <= req_s2; ack <= 1'b0; we_q <= 1'b0; cmd_done <= 1'b0; wdf_done <= 1'b0; rdata <= '0;
     end else begin
       unique case (state)
-        A_IDLE: if (req_s2) begin
+        A_IDLE: if (req_s2 != req_seen) begin
+          req_seen <= req_s2;
           we_q <= we; cmd_done <= 1'b0; wdf_done <= 1'b0;
           state <= A_CMD;
         end
         A_CMD: begin
           if (app_en && app_rdy) cmd_done <= 1'b1;
           if (app_wdf_wren && app_wdf_rdy) wdf_done <= 1'b1;
-          if ((cmd_done || app_rdy) && (!we_q || wdf_done || app_wdf_rdy)) state <= we_q ? A_ACK : A_WAIT;
+          if ((cmd_done || app_rdy) && (!we_q || wdf_done || app_wdf_rdy)) begin
+            state <= we_q ? A_IDLE : A_WAIT;
+            if (we_q) ack <= !ack;
+          end
         end
         A_WAIT: if (app_rd_data_valid) begin
           rdata <= app_rd_data;
-          state <= A_ACK;
+          ack   <= !ack;
+          state <= A_IDLE;
         end
-        A_ACK: if (!req_s2) state <= A_IDLE;
+        default: state <= A_IDLE;
       endcase
     end
   end

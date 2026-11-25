@@ -52,6 +52,12 @@
 static inline uint32_t clock_hz(void) { uint32_t m = CLOCK_MEAS; return m ? m : CLOCK_BUILT; }
 #define BUILD_ID   REG32(0x20000010)
 #define RECONFIG   REG32(0x20000018)
+// the memory behind the cache: line reads and writes, the cycles they waited in all, the longest of each
+#define MEM_RD_N   REG32(0x20000020)
+#define MEM_RD_CYC REG32(0x20000024)
+#define MEM_WR_N   REG32(0x20000028)
+#define MEM_WR_CYC REG32(0x2000002c)
+#define MEM_MAX    REG32(0x20000030)
 #define FLASH_BASE 0x60000000UL
 #define FLASH_SIZE 0x02000000UL
 #define FL16(off)  (*(volatile uint16_t *)(FLASH_BASE + (off)))
@@ -394,6 +400,13 @@ static void status(void) {
   puts_(", DDR3 "); puts_((st >> 16) & 1 ? "calibrated" : "NOT calibrated");
   puts_("\n  ethernet 02:00:00:fa:b1:e5 192.168.1.51, link "); puts_(es & 1 ? "up" : "down");
   puts_(", pcs 0x"); puthex(es >> 16, 4);
+  {
+    unsigned rn = MEM_RD_N, rc = MEM_RD_CYC, wn = MEM_WR_N, wc = MEM_WR_CYC, mx = MEM_MAX;
+    puts_("\n  memory: "); putdec(rn); puts_(" line reads, "); putdec(rn ? (10 * (unsigned long)rc / rn) / 10 : 0); puts_(".");
+    putdec(rn ? (10 * (unsigned long)rc / rn) % 10 : 0); puts_(" cycles each (longest "); putdec(mx & 0xffff);
+    puts_("); "); putdec(wn); puts_(" writes, "); putdec(wn ? (10 * (unsigned long)wc / wn) / 10 : 0); puts_(".");
+    putdec(wn ? (10 * (unsigned long)wc / wn) % 10 : 0); puts_(" cycles each (longest "); putdec(mx >> 16); puts_(")");
+  }
   puts_("\n  frames rx "); putdec(n_rx); puts_(" tx "); putdec(n_tx); puts_(" dropped "); putdec(ETH(E_DROPPED));
   puts_(", arp "); putdec(n_arp); puts_(", ping "); putdec(n_ping); puts_(", loaded "); putdec(n_load); puts_(" bytes\n");
 }

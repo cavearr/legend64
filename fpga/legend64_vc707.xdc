@@ -96,17 +96,27 @@ create_clock -period 16.000 -name eth_rxout [get_pins u_eth/i_phy/GTXE2_CHANNEL/
 
 # Every crossing between these domains goes through a synchroniser or a held-steady handshake:
 #   memory interface clocks | core clock | MAC clock | PCS transmit | PCS receive
-set sys_clks [get_clocks -of_objects [get_pins {u_mmcm/CLKOUT0 u_mmcm/CLKFBOUT}]]
-set mac_clks [get_clocks -of_objects [get_pins u_mmcm/CLKOUT1]]
-set mig_clks {}
-foreach c [get_clocks -include_generated_clocks sys_clk_p] {
-    if {[lsearch -exact [concat $sys_clks $mac_clks] $c] < 0} {lappend mig_clks $c}
+# (with SYNC_CLK the core runs on the memory controller's clock: there is no MMCM, and those two
+# are one group, timed against each other)
+if {[llength [get_pins -quiet u_mmcm/CLKOUT0]]} {
+    set sys_clks [get_clocks -of_objects [get_pins {u_mmcm/CLKOUT0 u_mmcm/CLKFBOUT}]]
+    set mac_clks [get_clocks -of_objects [get_pins u_mmcm/CLKOUT1]]
+    set mig_clks {}
+    foreach c [get_clocks -include_generated_clocks sys_clk_p] {
+        if {[lsearch -exact [concat $sys_clks $mac_clks] $c] < 0} {lappend mig_clks $c}
+    }
+    set_clock_groups -asynchronous \
+        -group $mig_clks -group $sys_clks -group $mac_clks \
+        -group [get_clocks -include_generated_clocks eth_txout] \
+        -group [get_clocks -include_generated_clocks eth_rxout] \
+        -group [get_clocks sgmii_refclk]
+} else {
+    set_clock_groups -asynchronous \
+        -group [get_clocks -include_generated_clocks sys_clk_p] \
+        -group [get_clocks -include_generated_clocks eth_txout] \
+        -group [get_clocks -include_generated_clocks eth_rxout] \
+        -group [get_clocks sgmii_refclk]
 }
-set_clock_groups -asynchronous \
-    -group $mig_clks -group $sys_clks -group $mac_clks \
-    -group [get_clocks -include_generated_clocks eth_txout] \
-    -group [get_clocks -include_generated_clocks eth_rxout] \
-    -group [get_clocks sgmii_refclk]
 
 set_false_path -to [get_ports {LED[*] UART_TX eth_rst_n bpi_addr[*] bpi_dq[*] bpi_ce_n bpi_oe_n bpi_we_n bpi_adv_n}]
 set_false_path -from [get_ports {GPIO_DIP_SW[*] GPIO_SW[*] UART_RX sys_rst bpi_dq[*]}]

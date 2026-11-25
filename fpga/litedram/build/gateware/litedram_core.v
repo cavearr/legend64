@@ -10,8 +10,8 @@
 // Top        : LiteDRAMCore
 // Device     : 
 // Hierarchy  : disabled
-// LiteX sha1 : --------
-// Date       : 2026-11-19 19:34:44
+// LiteX sha1 : 6438a25a0
+// Date       : 2026-11-25 08:08:20
 //------------------------------------------------------------------------------
 
 `timescale 1ns / 1ps
@@ -252,70 +252,6 @@ LiteDRAMCore
 │    ├── tappeddelayline_2 (TappedDelayLine) [Gen]
 │    ├── s7ddrphywritecontrol_0 (S7DDRPHYWriteControl) [Gen]
 │    │    └── tappeddelayline_0 (TappedDelayLine) [Gen]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
 │    ├── [BB:IOBUF]
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:ISERDESE2]
@@ -413,56 +349,6 @@ LiteDRAMCore
 │    ├── [BB:IDELAYE2]
 │    ├── [BB:IOBUF]
 │    ├── [BB:OSERDESE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:OSERDESE2]
 │    ├── [BB:ISERDESE2]
 │    ├── [BB:ODELAYE2]
 │    ├── [BB:IDELAYE2]
@@ -521,6 +407,37 @@ LiteDRAMCore
 │    ├── [BB:ISERDESE2]
 │    ├── [BB:ODELAYE2]
 │    ├── [BB:IDELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
 │    ├── [BB:IOBUF]
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:ISERDESE2]
@@ -557,45 +474,36 @@ LiteDRAMCore
 │    ├── [BB:ODELAYE2]
 │    ├── [BB:IDELAYE2]
 │    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
 │    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
 │    ├── [BB:OSERDESE2]
-│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
 │    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
 │    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
 │    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
 │    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
 │    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
 │    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
 │    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
 │    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
 │    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
 │    ├── [BB:ODELAYE2]
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:ODELAYE2]
@@ -605,10 +513,128 @@ LiteDRAMCore
 │    ├── [BB:IOBUFDS]
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:ODELAYE2]
-│    ├── [BB:IOBUFDS]
 │    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:IDELAYE2]
+│    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ISERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
 │    ├── [BB:ODELAYE2]
 │    ├── [BB:OBUFDS]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:ODELAYE2]
+│    ├── [BB:OSERDESE2]
 │    ├── [BB:ODELAYE2]
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:ODELAYE2]
@@ -619,7 +645,6 @@ LiteDRAMCore
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:ODELAYE2]
 │    ├── [BB:IOBUFDS]
-│    ├── [BB:ODELAYE2]
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:ODELAYE2]
 │    ├── [BB:IOBUFDS]
@@ -628,41 +653,16 @@ LiteDRAMCore
 │    ├── [BB:IOBUFDS]
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:ODELAYE2]
+│    ├── [BB:IOBUFDS]
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
 │    ├── [BB:ODELAYE2]
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:ODELAYE2]
 │    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
 │    ├── [BB:ODELAYE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ISERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:IDELAYE2]
-│    ├── [BB:IOBUF]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:ODELAYE2]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:OSERDESE2]
-│    └── [BB:ODELAYE2]
+│    └── [BB:OSERDESE2]
 ├── sdram (LiteDRAMCore)
 │    ├── dfii (DFIInjector)
 │    │    ├── pi0 (PhaseInjector)
@@ -1313,7 +1313,7 @@ reg           main_litedramcore_bankmachine0_cmd_payload_ras = 1'd0;
 reg           main_litedramcore_bankmachine0_cmd_payload_we = 1'd0;
 reg           main_litedramcore_bankmachine0_cmd_ready = 1'd0;
 reg           main_litedramcore_bankmachine0_cmd_valid = 1'd0;
-reg     [3:0] main_litedramcore_bankmachine0_consume = 4'd0;
+reg     [1:0] main_litedramcore_bankmachine0_consume = 2'd0;
 wire          main_litedramcore_bankmachine0_do_read;
 wire          main_litedramcore_bankmachine0_fifo_in_first;
 wire          main_litedramcore_bankmachine0_fifo_in_last;
@@ -1323,7 +1323,7 @@ wire          main_litedramcore_bankmachine0_fifo_out_first;
 wire          main_litedramcore_bankmachine0_fifo_out_last;
 wire   [20:0] main_litedramcore_bankmachine0_fifo_out_payload_addr;
 wire          main_litedramcore_bankmachine0_fifo_out_payload_we;
-reg     [4:0] main_litedramcore_bankmachine0_level = 5'd0;
+reg     [2:0] main_litedramcore_bankmachine0_level = 3'd0;
 wire          main_litedramcore_bankmachine0_pipe_valid_sink_first;
 wire          main_litedramcore_bankmachine0_pipe_valid_sink_last;
 wire   [20:0] main_litedramcore_bankmachine0_pipe_valid_sink_payload_addr;
@@ -1336,8 +1336,8 @@ reg    [20:0] main_litedramcore_bankmachine0_pipe_valid_source_payload_addr = 21
 reg           main_litedramcore_bankmachine0_pipe_valid_source_payload_we = 1'd0;
 wire          main_litedramcore_bankmachine0_pipe_valid_source_ready;
 reg           main_litedramcore_bankmachine0_pipe_valid_source_valid = 1'd0;
-reg     [3:0] main_litedramcore_bankmachine0_produce = 4'd0;
-wire    [3:0] main_litedramcore_bankmachine0_rdport_adr;
+reg     [1:0] main_litedramcore_bankmachine0_produce = 2'd0;
+wire    [1:0] main_litedramcore_bankmachine0_rdport_adr;
 wire   [23:0] main_litedramcore_bankmachine0_rdport_dat_r;
 reg           main_litedramcore_bankmachine0_refresh_gnt = 1'd0;
 wire          main_litedramcore_bankmachine0_refresh_req;
@@ -1401,7 +1401,7 @@ reg     [2:0] main_litedramcore_bankmachine0_twtpcon_count = 3'd0;
 (* dont_touch = "true" *)
 reg           main_litedramcore_bankmachine0_twtpcon_ready = 1'd0;
 wire          main_litedramcore_bankmachine0_twtpcon_valid;
-reg     [3:0] main_litedramcore_bankmachine0_wrport_adr = 4'd0;
+reg     [1:0] main_litedramcore_bankmachine0_wrport_adr = 2'd0;
 wire   [23:0] main_litedramcore_bankmachine0_wrport_dat_w;
 wire          main_litedramcore_bankmachine0_wrport_we;
 reg           main_litedramcore_bankmachine1_auto_precharge = 1'd0;
@@ -1415,7 +1415,7 @@ reg           main_litedramcore_bankmachine1_cmd_payload_ras = 1'd0;
 reg           main_litedramcore_bankmachine1_cmd_payload_we = 1'd0;
 reg           main_litedramcore_bankmachine1_cmd_ready = 1'd0;
 reg           main_litedramcore_bankmachine1_cmd_valid = 1'd0;
-reg     [3:0] main_litedramcore_bankmachine1_consume = 4'd0;
+reg     [1:0] main_litedramcore_bankmachine1_consume = 2'd0;
 wire          main_litedramcore_bankmachine1_do_read;
 wire          main_litedramcore_bankmachine1_fifo_in_first;
 wire          main_litedramcore_bankmachine1_fifo_in_last;
@@ -1425,7 +1425,7 @@ wire          main_litedramcore_bankmachine1_fifo_out_first;
 wire          main_litedramcore_bankmachine1_fifo_out_last;
 wire   [20:0] main_litedramcore_bankmachine1_fifo_out_payload_addr;
 wire          main_litedramcore_bankmachine1_fifo_out_payload_we;
-reg     [4:0] main_litedramcore_bankmachine1_level = 5'd0;
+reg     [2:0] main_litedramcore_bankmachine1_level = 3'd0;
 wire          main_litedramcore_bankmachine1_pipe_valid_sink_first;
 wire          main_litedramcore_bankmachine1_pipe_valid_sink_last;
 wire   [20:0] main_litedramcore_bankmachine1_pipe_valid_sink_payload_addr;
@@ -1438,8 +1438,8 @@ reg    [20:0] main_litedramcore_bankmachine1_pipe_valid_source_payload_addr = 21
 reg           main_litedramcore_bankmachine1_pipe_valid_source_payload_we = 1'd0;
 wire          main_litedramcore_bankmachine1_pipe_valid_source_ready;
 reg           main_litedramcore_bankmachine1_pipe_valid_source_valid = 1'd0;
-reg     [3:0] main_litedramcore_bankmachine1_produce = 4'd0;
-wire    [3:0] main_litedramcore_bankmachine1_rdport_adr;
+reg     [1:0] main_litedramcore_bankmachine1_produce = 2'd0;
+wire    [1:0] main_litedramcore_bankmachine1_rdport_adr;
 wire   [23:0] main_litedramcore_bankmachine1_rdport_dat_r;
 reg           main_litedramcore_bankmachine1_refresh_gnt = 1'd0;
 wire          main_litedramcore_bankmachine1_refresh_req;
@@ -1503,7 +1503,7 @@ reg     [2:0] main_litedramcore_bankmachine1_twtpcon_count = 3'd0;
 (* dont_touch = "true" *)
 reg           main_litedramcore_bankmachine1_twtpcon_ready = 1'd0;
 wire          main_litedramcore_bankmachine1_twtpcon_valid;
-reg     [3:0] main_litedramcore_bankmachine1_wrport_adr = 4'd0;
+reg     [1:0] main_litedramcore_bankmachine1_wrport_adr = 2'd0;
 wire   [23:0] main_litedramcore_bankmachine1_wrport_dat_w;
 wire          main_litedramcore_bankmachine1_wrport_we;
 reg           main_litedramcore_bankmachine2_auto_precharge = 1'd0;
@@ -1517,7 +1517,7 @@ reg           main_litedramcore_bankmachine2_cmd_payload_ras = 1'd0;
 reg           main_litedramcore_bankmachine2_cmd_payload_we = 1'd0;
 reg           main_litedramcore_bankmachine2_cmd_ready = 1'd0;
 reg           main_litedramcore_bankmachine2_cmd_valid = 1'd0;
-reg     [3:0] main_litedramcore_bankmachine2_consume = 4'd0;
+reg     [1:0] main_litedramcore_bankmachine2_consume = 2'd0;
 wire          main_litedramcore_bankmachine2_do_read;
 wire          main_litedramcore_bankmachine2_fifo_in_first;
 wire          main_litedramcore_bankmachine2_fifo_in_last;
@@ -1527,7 +1527,7 @@ wire          main_litedramcore_bankmachine2_fifo_out_first;
 wire          main_litedramcore_bankmachine2_fifo_out_last;
 wire   [20:0] main_litedramcore_bankmachine2_fifo_out_payload_addr;
 wire          main_litedramcore_bankmachine2_fifo_out_payload_we;
-reg     [4:0] main_litedramcore_bankmachine2_level = 5'd0;
+reg     [2:0] main_litedramcore_bankmachine2_level = 3'd0;
 wire          main_litedramcore_bankmachine2_pipe_valid_sink_first;
 wire          main_litedramcore_bankmachine2_pipe_valid_sink_last;
 wire   [20:0] main_litedramcore_bankmachine2_pipe_valid_sink_payload_addr;
@@ -1540,8 +1540,8 @@ reg    [20:0] main_litedramcore_bankmachine2_pipe_valid_source_payload_addr = 21
 reg           main_litedramcore_bankmachine2_pipe_valid_source_payload_we = 1'd0;
 wire          main_litedramcore_bankmachine2_pipe_valid_source_ready;
 reg           main_litedramcore_bankmachine2_pipe_valid_source_valid = 1'd0;
-reg     [3:0] main_litedramcore_bankmachine2_produce = 4'd0;
-wire    [3:0] main_litedramcore_bankmachine2_rdport_adr;
+reg     [1:0] main_litedramcore_bankmachine2_produce = 2'd0;
+wire    [1:0] main_litedramcore_bankmachine2_rdport_adr;
 wire   [23:0] main_litedramcore_bankmachine2_rdport_dat_r;
 reg           main_litedramcore_bankmachine2_refresh_gnt = 1'd0;
 wire          main_litedramcore_bankmachine2_refresh_req;
@@ -1605,7 +1605,7 @@ reg     [2:0] main_litedramcore_bankmachine2_twtpcon_count = 3'd0;
 (* dont_touch = "true" *)
 reg           main_litedramcore_bankmachine2_twtpcon_ready = 1'd0;
 wire          main_litedramcore_bankmachine2_twtpcon_valid;
-reg     [3:0] main_litedramcore_bankmachine2_wrport_adr = 4'd0;
+reg     [1:0] main_litedramcore_bankmachine2_wrport_adr = 2'd0;
 wire   [23:0] main_litedramcore_bankmachine2_wrport_dat_w;
 wire          main_litedramcore_bankmachine2_wrport_we;
 reg           main_litedramcore_bankmachine3_auto_precharge = 1'd0;
@@ -1619,7 +1619,7 @@ reg           main_litedramcore_bankmachine3_cmd_payload_ras = 1'd0;
 reg           main_litedramcore_bankmachine3_cmd_payload_we = 1'd0;
 reg           main_litedramcore_bankmachine3_cmd_ready = 1'd0;
 reg           main_litedramcore_bankmachine3_cmd_valid = 1'd0;
-reg     [3:0] main_litedramcore_bankmachine3_consume = 4'd0;
+reg     [1:0] main_litedramcore_bankmachine3_consume = 2'd0;
 wire          main_litedramcore_bankmachine3_do_read;
 wire          main_litedramcore_bankmachine3_fifo_in_first;
 wire          main_litedramcore_bankmachine3_fifo_in_last;
@@ -1629,7 +1629,7 @@ wire          main_litedramcore_bankmachine3_fifo_out_first;
 wire          main_litedramcore_bankmachine3_fifo_out_last;
 wire   [20:0] main_litedramcore_bankmachine3_fifo_out_payload_addr;
 wire          main_litedramcore_bankmachine3_fifo_out_payload_we;
-reg     [4:0] main_litedramcore_bankmachine3_level = 5'd0;
+reg     [2:0] main_litedramcore_bankmachine3_level = 3'd0;
 wire          main_litedramcore_bankmachine3_pipe_valid_sink_first;
 wire          main_litedramcore_bankmachine3_pipe_valid_sink_last;
 wire   [20:0] main_litedramcore_bankmachine3_pipe_valid_sink_payload_addr;
@@ -1642,8 +1642,8 @@ reg    [20:0] main_litedramcore_bankmachine3_pipe_valid_source_payload_addr = 21
 reg           main_litedramcore_bankmachine3_pipe_valid_source_payload_we = 1'd0;
 wire          main_litedramcore_bankmachine3_pipe_valid_source_ready;
 reg           main_litedramcore_bankmachine3_pipe_valid_source_valid = 1'd0;
-reg     [3:0] main_litedramcore_bankmachine3_produce = 4'd0;
-wire    [3:0] main_litedramcore_bankmachine3_rdport_adr;
+reg     [1:0] main_litedramcore_bankmachine3_produce = 2'd0;
+wire    [1:0] main_litedramcore_bankmachine3_rdport_adr;
 wire   [23:0] main_litedramcore_bankmachine3_rdport_dat_r;
 reg           main_litedramcore_bankmachine3_refresh_gnt = 1'd0;
 wire          main_litedramcore_bankmachine3_refresh_req;
@@ -1707,7 +1707,7 @@ reg     [2:0] main_litedramcore_bankmachine3_twtpcon_count = 3'd0;
 (* dont_touch = "true" *)
 reg           main_litedramcore_bankmachine3_twtpcon_ready = 1'd0;
 wire          main_litedramcore_bankmachine3_twtpcon_valid;
-reg     [3:0] main_litedramcore_bankmachine3_wrport_adr = 4'd0;
+reg     [1:0] main_litedramcore_bankmachine3_wrport_adr = 2'd0;
 wire   [23:0] main_litedramcore_bankmachine3_wrport_dat_w;
 wire          main_litedramcore_bankmachine3_wrport_we;
 reg           main_litedramcore_bankmachine4_auto_precharge = 1'd0;
@@ -1721,7 +1721,7 @@ reg           main_litedramcore_bankmachine4_cmd_payload_ras = 1'd0;
 reg           main_litedramcore_bankmachine4_cmd_payload_we = 1'd0;
 reg           main_litedramcore_bankmachine4_cmd_ready = 1'd0;
 reg           main_litedramcore_bankmachine4_cmd_valid = 1'd0;
-reg     [3:0] main_litedramcore_bankmachine4_consume = 4'd0;
+reg     [1:0] main_litedramcore_bankmachine4_consume = 2'd0;
 wire          main_litedramcore_bankmachine4_do_read;
 wire          main_litedramcore_bankmachine4_fifo_in_first;
 wire          main_litedramcore_bankmachine4_fifo_in_last;
@@ -1731,7 +1731,7 @@ wire          main_litedramcore_bankmachine4_fifo_out_first;
 wire          main_litedramcore_bankmachine4_fifo_out_last;
 wire   [20:0] main_litedramcore_bankmachine4_fifo_out_payload_addr;
 wire          main_litedramcore_bankmachine4_fifo_out_payload_we;
-reg     [4:0] main_litedramcore_bankmachine4_level = 5'd0;
+reg     [2:0] main_litedramcore_bankmachine4_level = 3'd0;
 wire          main_litedramcore_bankmachine4_pipe_valid_sink_first;
 wire          main_litedramcore_bankmachine4_pipe_valid_sink_last;
 wire   [20:0] main_litedramcore_bankmachine4_pipe_valid_sink_payload_addr;
@@ -1744,8 +1744,8 @@ reg    [20:0] main_litedramcore_bankmachine4_pipe_valid_source_payload_addr = 21
 reg           main_litedramcore_bankmachine4_pipe_valid_source_payload_we = 1'd0;
 wire          main_litedramcore_bankmachine4_pipe_valid_source_ready;
 reg           main_litedramcore_bankmachine4_pipe_valid_source_valid = 1'd0;
-reg     [3:0] main_litedramcore_bankmachine4_produce = 4'd0;
-wire    [3:0] main_litedramcore_bankmachine4_rdport_adr;
+reg     [1:0] main_litedramcore_bankmachine4_produce = 2'd0;
+wire    [1:0] main_litedramcore_bankmachine4_rdport_adr;
 wire   [23:0] main_litedramcore_bankmachine4_rdport_dat_r;
 reg           main_litedramcore_bankmachine4_refresh_gnt = 1'd0;
 wire          main_litedramcore_bankmachine4_refresh_req;
@@ -1809,7 +1809,7 @@ reg     [2:0] main_litedramcore_bankmachine4_twtpcon_count = 3'd0;
 (* dont_touch = "true" *)
 reg           main_litedramcore_bankmachine4_twtpcon_ready = 1'd0;
 wire          main_litedramcore_bankmachine4_twtpcon_valid;
-reg     [3:0] main_litedramcore_bankmachine4_wrport_adr = 4'd0;
+reg     [1:0] main_litedramcore_bankmachine4_wrport_adr = 2'd0;
 wire   [23:0] main_litedramcore_bankmachine4_wrport_dat_w;
 wire          main_litedramcore_bankmachine4_wrport_we;
 reg           main_litedramcore_bankmachine5_auto_precharge = 1'd0;
@@ -1823,7 +1823,7 @@ reg           main_litedramcore_bankmachine5_cmd_payload_ras = 1'd0;
 reg           main_litedramcore_bankmachine5_cmd_payload_we = 1'd0;
 reg           main_litedramcore_bankmachine5_cmd_ready = 1'd0;
 reg           main_litedramcore_bankmachine5_cmd_valid = 1'd0;
-reg     [3:0] main_litedramcore_bankmachine5_consume = 4'd0;
+reg     [1:0] main_litedramcore_bankmachine5_consume = 2'd0;
 wire          main_litedramcore_bankmachine5_do_read;
 wire          main_litedramcore_bankmachine5_fifo_in_first;
 wire          main_litedramcore_bankmachine5_fifo_in_last;
@@ -1833,7 +1833,7 @@ wire          main_litedramcore_bankmachine5_fifo_out_first;
 wire          main_litedramcore_bankmachine5_fifo_out_last;
 wire   [20:0] main_litedramcore_bankmachine5_fifo_out_payload_addr;
 wire          main_litedramcore_bankmachine5_fifo_out_payload_we;
-reg     [4:0] main_litedramcore_bankmachine5_level = 5'd0;
+reg     [2:0] main_litedramcore_bankmachine5_level = 3'd0;
 wire          main_litedramcore_bankmachine5_pipe_valid_sink_first;
 wire          main_litedramcore_bankmachine5_pipe_valid_sink_last;
 wire   [20:0] main_litedramcore_bankmachine5_pipe_valid_sink_payload_addr;
@@ -1846,8 +1846,8 @@ reg    [20:0] main_litedramcore_bankmachine5_pipe_valid_source_payload_addr = 21
 reg           main_litedramcore_bankmachine5_pipe_valid_source_payload_we = 1'd0;
 wire          main_litedramcore_bankmachine5_pipe_valid_source_ready;
 reg           main_litedramcore_bankmachine5_pipe_valid_source_valid = 1'd0;
-reg     [3:0] main_litedramcore_bankmachine5_produce = 4'd0;
-wire    [3:0] main_litedramcore_bankmachine5_rdport_adr;
+reg     [1:0] main_litedramcore_bankmachine5_produce = 2'd0;
+wire    [1:0] main_litedramcore_bankmachine5_rdport_adr;
 wire   [23:0] main_litedramcore_bankmachine5_rdport_dat_r;
 reg           main_litedramcore_bankmachine5_refresh_gnt = 1'd0;
 wire          main_litedramcore_bankmachine5_refresh_req;
@@ -1911,7 +1911,7 @@ reg     [2:0] main_litedramcore_bankmachine5_twtpcon_count = 3'd0;
 (* dont_touch = "true" *)
 reg           main_litedramcore_bankmachine5_twtpcon_ready = 1'd0;
 wire          main_litedramcore_bankmachine5_twtpcon_valid;
-reg     [3:0] main_litedramcore_bankmachine5_wrport_adr = 4'd0;
+reg     [1:0] main_litedramcore_bankmachine5_wrport_adr = 2'd0;
 wire   [23:0] main_litedramcore_bankmachine5_wrport_dat_w;
 wire          main_litedramcore_bankmachine5_wrport_we;
 reg           main_litedramcore_bankmachine6_auto_precharge = 1'd0;
@@ -1925,7 +1925,7 @@ reg           main_litedramcore_bankmachine6_cmd_payload_ras = 1'd0;
 reg           main_litedramcore_bankmachine6_cmd_payload_we = 1'd0;
 reg           main_litedramcore_bankmachine6_cmd_ready = 1'd0;
 reg           main_litedramcore_bankmachine6_cmd_valid = 1'd0;
-reg     [3:0] main_litedramcore_bankmachine6_consume = 4'd0;
+reg     [1:0] main_litedramcore_bankmachine6_consume = 2'd0;
 wire          main_litedramcore_bankmachine6_do_read;
 wire          main_litedramcore_bankmachine6_fifo_in_first;
 wire          main_litedramcore_bankmachine6_fifo_in_last;
@@ -1935,7 +1935,7 @@ wire          main_litedramcore_bankmachine6_fifo_out_first;
 wire          main_litedramcore_bankmachine6_fifo_out_last;
 wire   [20:0] main_litedramcore_bankmachine6_fifo_out_payload_addr;
 wire          main_litedramcore_bankmachine6_fifo_out_payload_we;
-reg     [4:0] main_litedramcore_bankmachine6_level = 5'd0;
+reg     [2:0] main_litedramcore_bankmachine6_level = 3'd0;
 wire          main_litedramcore_bankmachine6_pipe_valid_sink_first;
 wire          main_litedramcore_bankmachine6_pipe_valid_sink_last;
 wire   [20:0] main_litedramcore_bankmachine6_pipe_valid_sink_payload_addr;
@@ -1948,8 +1948,8 @@ reg    [20:0] main_litedramcore_bankmachine6_pipe_valid_source_payload_addr = 21
 reg           main_litedramcore_bankmachine6_pipe_valid_source_payload_we = 1'd0;
 wire          main_litedramcore_bankmachine6_pipe_valid_source_ready;
 reg           main_litedramcore_bankmachine6_pipe_valid_source_valid = 1'd0;
-reg     [3:0] main_litedramcore_bankmachine6_produce = 4'd0;
-wire    [3:0] main_litedramcore_bankmachine6_rdport_adr;
+reg     [1:0] main_litedramcore_bankmachine6_produce = 2'd0;
+wire    [1:0] main_litedramcore_bankmachine6_rdport_adr;
 wire   [23:0] main_litedramcore_bankmachine6_rdport_dat_r;
 reg           main_litedramcore_bankmachine6_refresh_gnt = 1'd0;
 wire          main_litedramcore_bankmachine6_refresh_req;
@@ -2013,7 +2013,7 @@ reg     [2:0] main_litedramcore_bankmachine6_twtpcon_count = 3'd0;
 (* dont_touch = "true" *)
 reg           main_litedramcore_bankmachine6_twtpcon_ready = 1'd0;
 wire          main_litedramcore_bankmachine6_twtpcon_valid;
-reg     [3:0] main_litedramcore_bankmachine6_wrport_adr = 4'd0;
+reg     [1:0] main_litedramcore_bankmachine6_wrport_adr = 2'd0;
 wire   [23:0] main_litedramcore_bankmachine6_wrport_dat_w;
 wire          main_litedramcore_bankmachine6_wrport_we;
 reg           main_litedramcore_bankmachine7_auto_precharge = 1'd0;
@@ -2027,7 +2027,7 @@ reg           main_litedramcore_bankmachine7_cmd_payload_ras = 1'd0;
 reg           main_litedramcore_bankmachine7_cmd_payload_we = 1'd0;
 reg           main_litedramcore_bankmachine7_cmd_ready = 1'd0;
 reg           main_litedramcore_bankmachine7_cmd_valid = 1'd0;
-reg     [3:0] main_litedramcore_bankmachine7_consume = 4'd0;
+reg     [1:0] main_litedramcore_bankmachine7_consume = 2'd0;
 wire          main_litedramcore_bankmachine7_do_read;
 wire          main_litedramcore_bankmachine7_fifo_in_first;
 wire          main_litedramcore_bankmachine7_fifo_in_last;
@@ -2037,7 +2037,7 @@ wire          main_litedramcore_bankmachine7_fifo_out_first;
 wire          main_litedramcore_bankmachine7_fifo_out_last;
 wire   [20:0] main_litedramcore_bankmachine7_fifo_out_payload_addr;
 wire          main_litedramcore_bankmachine7_fifo_out_payload_we;
-reg     [4:0] main_litedramcore_bankmachine7_level = 5'd0;
+reg     [2:0] main_litedramcore_bankmachine7_level = 3'd0;
 wire          main_litedramcore_bankmachine7_pipe_valid_sink_first;
 wire          main_litedramcore_bankmachine7_pipe_valid_sink_last;
 wire   [20:0] main_litedramcore_bankmachine7_pipe_valid_sink_payload_addr;
@@ -2050,8 +2050,8 @@ reg    [20:0] main_litedramcore_bankmachine7_pipe_valid_source_payload_addr = 21
 reg           main_litedramcore_bankmachine7_pipe_valid_source_payload_we = 1'd0;
 wire          main_litedramcore_bankmachine7_pipe_valid_source_ready;
 reg           main_litedramcore_bankmachine7_pipe_valid_source_valid = 1'd0;
-reg     [3:0] main_litedramcore_bankmachine7_produce = 4'd0;
-wire    [3:0] main_litedramcore_bankmachine7_rdport_adr;
+reg     [1:0] main_litedramcore_bankmachine7_produce = 2'd0;
+wire    [1:0] main_litedramcore_bankmachine7_rdport_adr;
 wire   [23:0] main_litedramcore_bankmachine7_rdport_dat_r;
 reg           main_litedramcore_bankmachine7_refresh_gnt = 1'd0;
 wire          main_litedramcore_bankmachine7_refresh_req;
@@ -2115,7 +2115,7 @@ reg     [2:0] main_litedramcore_bankmachine7_twtpcon_count = 3'd0;
 (* dont_touch = "true" *)
 reg           main_litedramcore_bankmachine7_twtpcon_ready = 1'd0;
 wire          main_litedramcore_bankmachine7_twtpcon_valid;
-reg     [3:0] main_litedramcore_bankmachine7_wrport_adr = 4'd0;
+reg     [1:0] main_litedramcore_bankmachine7_wrport_adr = 2'd0;
 wire   [23:0] main_litedramcore_bankmachine7_wrport_dat_w;
 wire          main_litedramcore_bankmachine7_wrport_we;
 wire          main_litedramcore_cas_allowed;
@@ -3732,7 +3732,7 @@ wire          main_v7ddrphy_rdly_dq_rst_r;
 reg           main_v7ddrphy_rdly_dq_rst_re = 1'd0;
 reg           main_v7ddrphy_rdly_dq_rst_w = 1'd0;
 reg           main_v7ddrphy_rdly_dq_rst_we = 1'd0;
-reg     [1:0] main_v7ddrphy_rdphase_storage = 2'd1;
+reg     [1:0] main_v7ddrphy_rdphase_storage = 2'd2;
 reg           main_v7ddrphy_rdphase_wr_stb = 1'd0;
 reg           main_v7ddrphy_rst_storage = 1'd0;
 reg           main_v7ddrphy_rst_wr_stb = 1'd0;
@@ -3774,7 +3774,7 @@ wire          main_v7ddrphy_write_control_dqs_preamble;
 reg           main_v7ddrphy_write_control_tappeddelayline0 = 1'd0;
 reg           main_v7ddrphy_write_control_tappeddelayline1 = 1'd0;
 reg           main_v7ddrphy_write_control_tappeddelayline2 = 1'd0;
-reg     [1:0] main_v7ddrphy_wrphase_storage = 2'd2;
+reg     [1:0] main_v7ddrphy_wrphase_storage = 2'd3;
 reg           main_v7ddrphy_wrphase_wr_stb = 1'd0;
 wire          main_wb_bus_ack;
 wire   [29:0] main_wb_bus_adr;
@@ -9320,7 +9320,7 @@ assign main_litedramcore_bankmachine0_source_payload_we = main_litedramcore_bank
 assign main_litedramcore_bankmachine0_source_payload_addr = main_litedramcore_bankmachine0_fifo_out_payload_addr;
 assign main_litedramcore_bankmachine0_syncfifo0_re = main_litedramcore_bankmachine0_source_ready;
 always @(*) begin
-    main_litedramcore_bankmachine0_wrport_adr = 4'd0;
+    main_litedramcore_bankmachine0_wrport_adr = 2'd0;
     if (main_litedramcore_bankmachine0_replace) begin
         main_litedramcore_bankmachine0_wrport_adr = (main_litedramcore_bankmachine0_produce - 1'd1);
     end else begin
@@ -9332,7 +9332,7 @@ assign main_litedramcore_bankmachine0_wrport_we = (main_litedramcore_bankmachine
 assign main_litedramcore_bankmachine0_do_read = (main_litedramcore_bankmachine0_syncfifo0_readable & main_litedramcore_bankmachine0_syncfifo0_re);
 assign main_litedramcore_bankmachine0_rdport_adr = main_litedramcore_bankmachine0_consume;
 assign main_litedramcore_bankmachine0_syncfifo0_dout = main_litedramcore_bankmachine0_rdport_dat_r;
-assign main_litedramcore_bankmachine0_syncfifo0_writable = (main_litedramcore_bankmachine0_level != 5'd16);
+assign main_litedramcore_bankmachine0_syncfifo0_writable = (main_litedramcore_bankmachine0_level != 3'd4);
 assign main_litedramcore_bankmachine0_syncfifo0_readable = (main_litedramcore_bankmachine0_level != 1'd0);
 assign main_litedramcore_bankmachine0_pipe_valid_sink_ready = ((~main_litedramcore_bankmachine0_pipe_valid_source_valid) | main_litedramcore_bankmachine0_pipe_valid_source_ready);
 assign main_litedramcore_bankmachine0_pipe_valid_sink_valid = main_litedramcore_bankmachine0_sink_sink_valid;
@@ -9496,7 +9496,7 @@ assign main_litedramcore_bankmachine1_source_payload_we = main_litedramcore_bank
 assign main_litedramcore_bankmachine1_source_payload_addr = main_litedramcore_bankmachine1_fifo_out_payload_addr;
 assign main_litedramcore_bankmachine1_syncfifo1_re = main_litedramcore_bankmachine1_source_ready;
 always @(*) begin
-    main_litedramcore_bankmachine1_wrport_adr = 4'd0;
+    main_litedramcore_bankmachine1_wrport_adr = 2'd0;
     if (main_litedramcore_bankmachine1_replace) begin
         main_litedramcore_bankmachine1_wrport_adr = (main_litedramcore_bankmachine1_produce - 1'd1);
     end else begin
@@ -9508,7 +9508,7 @@ assign main_litedramcore_bankmachine1_wrport_we = (main_litedramcore_bankmachine
 assign main_litedramcore_bankmachine1_do_read = (main_litedramcore_bankmachine1_syncfifo1_readable & main_litedramcore_bankmachine1_syncfifo1_re);
 assign main_litedramcore_bankmachine1_rdport_adr = main_litedramcore_bankmachine1_consume;
 assign main_litedramcore_bankmachine1_syncfifo1_dout = main_litedramcore_bankmachine1_rdport_dat_r;
-assign main_litedramcore_bankmachine1_syncfifo1_writable = (main_litedramcore_bankmachine1_level != 5'd16);
+assign main_litedramcore_bankmachine1_syncfifo1_writable = (main_litedramcore_bankmachine1_level != 3'd4);
 assign main_litedramcore_bankmachine1_syncfifo1_readable = (main_litedramcore_bankmachine1_level != 1'd0);
 assign main_litedramcore_bankmachine1_pipe_valid_sink_ready = ((~main_litedramcore_bankmachine1_pipe_valid_source_valid) | main_litedramcore_bankmachine1_pipe_valid_source_ready);
 assign main_litedramcore_bankmachine1_pipe_valid_sink_valid = main_litedramcore_bankmachine1_sink_sink_valid;
@@ -9672,7 +9672,7 @@ assign main_litedramcore_bankmachine2_source_payload_we = main_litedramcore_bank
 assign main_litedramcore_bankmachine2_source_payload_addr = main_litedramcore_bankmachine2_fifo_out_payload_addr;
 assign main_litedramcore_bankmachine2_syncfifo2_re = main_litedramcore_bankmachine2_source_ready;
 always @(*) begin
-    main_litedramcore_bankmachine2_wrport_adr = 4'd0;
+    main_litedramcore_bankmachine2_wrport_adr = 2'd0;
     if (main_litedramcore_bankmachine2_replace) begin
         main_litedramcore_bankmachine2_wrport_adr = (main_litedramcore_bankmachine2_produce - 1'd1);
     end else begin
@@ -9684,7 +9684,7 @@ assign main_litedramcore_bankmachine2_wrport_we = (main_litedramcore_bankmachine
 assign main_litedramcore_bankmachine2_do_read = (main_litedramcore_bankmachine2_syncfifo2_readable & main_litedramcore_bankmachine2_syncfifo2_re);
 assign main_litedramcore_bankmachine2_rdport_adr = main_litedramcore_bankmachine2_consume;
 assign main_litedramcore_bankmachine2_syncfifo2_dout = main_litedramcore_bankmachine2_rdport_dat_r;
-assign main_litedramcore_bankmachine2_syncfifo2_writable = (main_litedramcore_bankmachine2_level != 5'd16);
+assign main_litedramcore_bankmachine2_syncfifo2_writable = (main_litedramcore_bankmachine2_level != 3'd4);
 assign main_litedramcore_bankmachine2_syncfifo2_readable = (main_litedramcore_bankmachine2_level != 1'd0);
 assign main_litedramcore_bankmachine2_pipe_valid_sink_ready = ((~main_litedramcore_bankmachine2_pipe_valid_source_valid) | main_litedramcore_bankmachine2_pipe_valid_source_ready);
 assign main_litedramcore_bankmachine2_pipe_valid_sink_valid = main_litedramcore_bankmachine2_sink_sink_valid;
@@ -9848,7 +9848,7 @@ assign main_litedramcore_bankmachine3_source_payload_we = main_litedramcore_bank
 assign main_litedramcore_bankmachine3_source_payload_addr = main_litedramcore_bankmachine3_fifo_out_payload_addr;
 assign main_litedramcore_bankmachine3_syncfifo3_re = main_litedramcore_bankmachine3_source_ready;
 always @(*) begin
-    main_litedramcore_bankmachine3_wrport_adr = 4'd0;
+    main_litedramcore_bankmachine3_wrport_adr = 2'd0;
     if (main_litedramcore_bankmachine3_replace) begin
         main_litedramcore_bankmachine3_wrport_adr = (main_litedramcore_bankmachine3_produce - 1'd1);
     end else begin
@@ -9860,7 +9860,7 @@ assign main_litedramcore_bankmachine3_wrport_we = (main_litedramcore_bankmachine
 assign main_litedramcore_bankmachine3_do_read = (main_litedramcore_bankmachine3_syncfifo3_readable & main_litedramcore_bankmachine3_syncfifo3_re);
 assign main_litedramcore_bankmachine3_rdport_adr = main_litedramcore_bankmachine3_consume;
 assign main_litedramcore_bankmachine3_syncfifo3_dout = main_litedramcore_bankmachine3_rdport_dat_r;
-assign main_litedramcore_bankmachine3_syncfifo3_writable = (main_litedramcore_bankmachine3_level != 5'd16);
+assign main_litedramcore_bankmachine3_syncfifo3_writable = (main_litedramcore_bankmachine3_level != 3'd4);
 assign main_litedramcore_bankmachine3_syncfifo3_readable = (main_litedramcore_bankmachine3_level != 1'd0);
 assign main_litedramcore_bankmachine3_pipe_valid_sink_ready = ((~main_litedramcore_bankmachine3_pipe_valid_source_valid) | main_litedramcore_bankmachine3_pipe_valid_source_ready);
 assign main_litedramcore_bankmachine3_pipe_valid_sink_valid = main_litedramcore_bankmachine3_sink_sink_valid;
@@ -10024,7 +10024,7 @@ assign main_litedramcore_bankmachine4_source_payload_we = main_litedramcore_bank
 assign main_litedramcore_bankmachine4_source_payload_addr = main_litedramcore_bankmachine4_fifo_out_payload_addr;
 assign main_litedramcore_bankmachine4_syncfifo4_re = main_litedramcore_bankmachine4_source_ready;
 always @(*) begin
-    main_litedramcore_bankmachine4_wrport_adr = 4'd0;
+    main_litedramcore_bankmachine4_wrport_adr = 2'd0;
     if (main_litedramcore_bankmachine4_replace) begin
         main_litedramcore_bankmachine4_wrport_adr = (main_litedramcore_bankmachine4_produce - 1'd1);
     end else begin
@@ -10036,7 +10036,7 @@ assign main_litedramcore_bankmachine4_wrport_we = (main_litedramcore_bankmachine
 assign main_litedramcore_bankmachine4_do_read = (main_litedramcore_bankmachine4_syncfifo4_readable & main_litedramcore_bankmachine4_syncfifo4_re);
 assign main_litedramcore_bankmachine4_rdport_adr = main_litedramcore_bankmachine4_consume;
 assign main_litedramcore_bankmachine4_syncfifo4_dout = main_litedramcore_bankmachine4_rdport_dat_r;
-assign main_litedramcore_bankmachine4_syncfifo4_writable = (main_litedramcore_bankmachine4_level != 5'd16);
+assign main_litedramcore_bankmachine4_syncfifo4_writable = (main_litedramcore_bankmachine4_level != 3'd4);
 assign main_litedramcore_bankmachine4_syncfifo4_readable = (main_litedramcore_bankmachine4_level != 1'd0);
 assign main_litedramcore_bankmachine4_pipe_valid_sink_ready = ((~main_litedramcore_bankmachine4_pipe_valid_source_valid) | main_litedramcore_bankmachine4_pipe_valid_source_ready);
 assign main_litedramcore_bankmachine4_pipe_valid_sink_valid = main_litedramcore_bankmachine4_sink_sink_valid;
@@ -10200,7 +10200,7 @@ assign main_litedramcore_bankmachine5_source_payload_we = main_litedramcore_bank
 assign main_litedramcore_bankmachine5_source_payload_addr = main_litedramcore_bankmachine5_fifo_out_payload_addr;
 assign main_litedramcore_bankmachine5_syncfifo5_re = main_litedramcore_bankmachine5_source_ready;
 always @(*) begin
-    main_litedramcore_bankmachine5_wrport_adr = 4'd0;
+    main_litedramcore_bankmachine5_wrport_adr = 2'd0;
     if (main_litedramcore_bankmachine5_replace) begin
         main_litedramcore_bankmachine5_wrport_adr = (main_litedramcore_bankmachine5_produce - 1'd1);
     end else begin
@@ -10212,7 +10212,7 @@ assign main_litedramcore_bankmachine5_wrport_we = (main_litedramcore_bankmachine
 assign main_litedramcore_bankmachine5_do_read = (main_litedramcore_bankmachine5_syncfifo5_readable & main_litedramcore_bankmachine5_syncfifo5_re);
 assign main_litedramcore_bankmachine5_rdport_adr = main_litedramcore_bankmachine5_consume;
 assign main_litedramcore_bankmachine5_syncfifo5_dout = main_litedramcore_bankmachine5_rdport_dat_r;
-assign main_litedramcore_bankmachine5_syncfifo5_writable = (main_litedramcore_bankmachine5_level != 5'd16);
+assign main_litedramcore_bankmachine5_syncfifo5_writable = (main_litedramcore_bankmachine5_level != 3'd4);
 assign main_litedramcore_bankmachine5_syncfifo5_readable = (main_litedramcore_bankmachine5_level != 1'd0);
 assign main_litedramcore_bankmachine5_pipe_valid_sink_ready = ((~main_litedramcore_bankmachine5_pipe_valid_source_valid) | main_litedramcore_bankmachine5_pipe_valid_source_ready);
 assign main_litedramcore_bankmachine5_pipe_valid_sink_valid = main_litedramcore_bankmachine5_sink_sink_valid;
@@ -10376,7 +10376,7 @@ assign main_litedramcore_bankmachine6_source_payload_we = main_litedramcore_bank
 assign main_litedramcore_bankmachine6_source_payload_addr = main_litedramcore_bankmachine6_fifo_out_payload_addr;
 assign main_litedramcore_bankmachine6_syncfifo6_re = main_litedramcore_bankmachine6_source_ready;
 always @(*) begin
-    main_litedramcore_bankmachine6_wrport_adr = 4'd0;
+    main_litedramcore_bankmachine6_wrport_adr = 2'd0;
     if (main_litedramcore_bankmachine6_replace) begin
         main_litedramcore_bankmachine6_wrport_adr = (main_litedramcore_bankmachine6_produce - 1'd1);
     end else begin
@@ -10388,7 +10388,7 @@ assign main_litedramcore_bankmachine6_wrport_we = (main_litedramcore_bankmachine
 assign main_litedramcore_bankmachine6_do_read = (main_litedramcore_bankmachine6_syncfifo6_readable & main_litedramcore_bankmachine6_syncfifo6_re);
 assign main_litedramcore_bankmachine6_rdport_adr = main_litedramcore_bankmachine6_consume;
 assign main_litedramcore_bankmachine6_syncfifo6_dout = main_litedramcore_bankmachine6_rdport_dat_r;
-assign main_litedramcore_bankmachine6_syncfifo6_writable = (main_litedramcore_bankmachine6_level != 5'd16);
+assign main_litedramcore_bankmachine6_syncfifo6_writable = (main_litedramcore_bankmachine6_level != 3'd4);
 assign main_litedramcore_bankmachine6_syncfifo6_readable = (main_litedramcore_bankmachine6_level != 1'd0);
 assign main_litedramcore_bankmachine6_pipe_valid_sink_ready = ((~main_litedramcore_bankmachine6_pipe_valid_source_valid) | main_litedramcore_bankmachine6_pipe_valid_source_ready);
 assign main_litedramcore_bankmachine6_pipe_valid_sink_valid = main_litedramcore_bankmachine6_sink_sink_valid;
@@ -10552,7 +10552,7 @@ assign main_litedramcore_bankmachine7_source_payload_we = main_litedramcore_bank
 assign main_litedramcore_bankmachine7_source_payload_addr = main_litedramcore_bankmachine7_fifo_out_payload_addr;
 assign main_litedramcore_bankmachine7_syncfifo7_re = main_litedramcore_bankmachine7_source_ready;
 always @(*) begin
-    main_litedramcore_bankmachine7_wrport_adr = 4'd0;
+    main_litedramcore_bankmachine7_wrport_adr = 2'd0;
     if (main_litedramcore_bankmachine7_replace) begin
         main_litedramcore_bankmachine7_wrport_adr = (main_litedramcore_bankmachine7_produce - 1'd1);
     end else begin
@@ -10564,7 +10564,7 @@ assign main_litedramcore_bankmachine7_wrport_we = (main_litedramcore_bankmachine
 assign main_litedramcore_bankmachine7_do_read = (main_litedramcore_bankmachine7_syncfifo7_readable & main_litedramcore_bankmachine7_syncfifo7_re);
 assign main_litedramcore_bankmachine7_rdport_adr = main_litedramcore_bankmachine7_consume;
 assign main_litedramcore_bankmachine7_syncfifo7_dout = main_litedramcore_bankmachine7_rdport_dat_r;
-assign main_litedramcore_bankmachine7_syncfifo7_writable = (main_litedramcore_bankmachine7_level != 5'd16);
+assign main_litedramcore_bankmachine7_syncfifo7_writable = (main_litedramcore_bankmachine7_level != 3'd4);
 assign main_litedramcore_bankmachine7_syncfifo7_readable = (main_litedramcore_bankmachine7_level != 1'd0);
 assign main_litedramcore_bankmachine7_pipe_valid_sink_ready = ((~main_litedramcore_bankmachine7_pipe_valid_source_valid) | main_litedramcore_bankmachine7_pipe_valid_source_ready);
 assign main_litedramcore_bankmachine7_pipe_valid_sink_valid = main_litedramcore_bankmachine7_sink_sink_valid;
@@ -15991,9 +15991,9 @@ always @(posedge sys_clk) begin
         main_v7ddrphy_half_sys8x_taps_wr_stb <= 1'd0;
         main_v7ddrphy_wlevel_en_storage <= 1'd0;
         main_v7ddrphy_wlevel_en_wr_stb <= 1'd0;
-        main_v7ddrphy_rdphase_storage <= 2'd1;
+        main_v7ddrphy_rdphase_storage <= 2'd2;
         main_v7ddrphy_rdphase_wr_stb <= 1'd0;
-        main_v7ddrphy_wrphase_storage <= 2'd2;
+        main_v7ddrphy_wrphase_storage <= 2'd3;
         main_v7ddrphy_wrphase_wr_stb <= 1'd0;
         main_v7ddrphy_dqs_oe_delay_tappeddelayline_tappeddelayline0 <= 1'd0;
         main_v7ddrphy_dqs_oe_delay_tappeddelayline_tappeddelayline1 <= 1'd0;
@@ -16214,9 +16214,9 @@ always @(posedge sys_clk) begin
         main_litedramcore_zqcs_timer_count1 <= 27'd99999999;
         main_litedramcore_zqcs_executer_done <= 1'd0;
         main_litedramcore_zqcs_executer_trigger <= 5'd0;
-        main_litedramcore_bankmachine0_level <= 5'd0;
-        main_litedramcore_bankmachine0_produce <= 4'd0;
-        main_litedramcore_bankmachine0_consume <= 4'd0;
+        main_litedramcore_bankmachine0_level <= 3'd0;
+        main_litedramcore_bankmachine0_produce <= 2'd0;
+        main_litedramcore_bankmachine0_consume <= 2'd0;
         main_litedramcore_bankmachine0_pipe_valid_source_valid <= 1'd0;
         main_litedramcore_bankmachine0_row_opened <= 1'd0;
         main_litedramcore_bankmachine0_twtpcon_ready <= 1'd0;
@@ -16227,9 +16227,9 @@ always @(posedge sys_clk) begin
         main_litedramcore_bankmachine0_trascon_count <= 3'd0;
         main_litedramcore_bankmachine0_trtpcon_ready <= 1'd0;
         main_litedramcore_bankmachine0_trtpcon_count <= 1'd0;
-        main_litedramcore_bankmachine1_level <= 5'd0;
-        main_litedramcore_bankmachine1_produce <= 4'd0;
-        main_litedramcore_bankmachine1_consume <= 4'd0;
+        main_litedramcore_bankmachine1_level <= 3'd0;
+        main_litedramcore_bankmachine1_produce <= 2'd0;
+        main_litedramcore_bankmachine1_consume <= 2'd0;
         main_litedramcore_bankmachine1_pipe_valid_source_valid <= 1'd0;
         main_litedramcore_bankmachine1_row_opened <= 1'd0;
         main_litedramcore_bankmachine1_twtpcon_ready <= 1'd0;
@@ -16240,9 +16240,9 @@ always @(posedge sys_clk) begin
         main_litedramcore_bankmachine1_trascon_count <= 3'd0;
         main_litedramcore_bankmachine1_trtpcon_ready <= 1'd0;
         main_litedramcore_bankmachine1_trtpcon_count <= 1'd0;
-        main_litedramcore_bankmachine2_level <= 5'd0;
-        main_litedramcore_bankmachine2_produce <= 4'd0;
-        main_litedramcore_bankmachine2_consume <= 4'd0;
+        main_litedramcore_bankmachine2_level <= 3'd0;
+        main_litedramcore_bankmachine2_produce <= 2'd0;
+        main_litedramcore_bankmachine2_consume <= 2'd0;
         main_litedramcore_bankmachine2_pipe_valid_source_valid <= 1'd0;
         main_litedramcore_bankmachine2_row_opened <= 1'd0;
         main_litedramcore_bankmachine2_twtpcon_ready <= 1'd0;
@@ -16253,9 +16253,9 @@ always @(posedge sys_clk) begin
         main_litedramcore_bankmachine2_trascon_count <= 3'd0;
         main_litedramcore_bankmachine2_trtpcon_ready <= 1'd0;
         main_litedramcore_bankmachine2_trtpcon_count <= 1'd0;
-        main_litedramcore_bankmachine3_level <= 5'd0;
-        main_litedramcore_bankmachine3_produce <= 4'd0;
-        main_litedramcore_bankmachine3_consume <= 4'd0;
+        main_litedramcore_bankmachine3_level <= 3'd0;
+        main_litedramcore_bankmachine3_produce <= 2'd0;
+        main_litedramcore_bankmachine3_consume <= 2'd0;
         main_litedramcore_bankmachine3_pipe_valid_source_valid <= 1'd0;
         main_litedramcore_bankmachine3_row_opened <= 1'd0;
         main_litedramcore_bankmachine3_twtpcon_ready <= 1'd0;
@@ -16266,9 +16266,9 @@ always @(posedge sys_clk) begin
         main_litedramcore_bankmachine3_trascon_count <= 3'd0;
         main_litedramcore_bankmachine3_trtpcon_ready <= 1'd0;
         main_litedramcore_bankmachine3_trtpcon_count <= 1'd0;
-        main_litedramcore_bankmachine4_level <= 5'd0;
-        main_litedramcore_bankmachine4_produce <= 4'd0;
-        main_litedramcore_bankmachine4_consume <= 4'd0;
+        main_litedramcore_bankmachine4_level <= 3'd0;
+        main_litedramcore_bankmachine4_produce <= 2'd0;
+        main_litedramcore_bankmachine4_consume <= 2'd0;
         main_litedramcore_bankmachine4_pipe_valid_source_valid <= 1'd0;
         main_litedramcore_bankmachine4_row_opened <= 1'd0;
         main_litedramcore_bankmachine4_twtpcon_ready <= 1'd0;
@@ -16279,9 +16279,9 @@ always @(posedge sys_clk) begin
         main_litedramcore_bankmachine4_trascon_count <= 3'd0;
         main_litedramcore_bankmachine4_trtpcon_ready <= 1'd0;
         main_litedramcore_bankmachine4_trtpcon_count <= 1'd0;
-        main_litedramcore_bankmachine5_level <= 5'd0;
-        main_litedramcore_bankmachine5_produce <= 4'd0;
-        main_litedramcore_bankmachine5_consume <= 4'd0;
+        main_litedramcore_bankmachine5_level <= 3'd0;
+        main_litedramcore_bankmachine5_produce <= 2'd0;
+        main_litedramcore_bankmachine5_consume <= 2'd0;
         main_litedramcore_bankmachine5_pipe_valid_source_valid <= 1'd0;
         main_litedramcore_bankmachine5_row_opened <= 1'd0;
         main_litedramcore_bankmachine5_twtpcon_ready <= 1'd0;
@@ -16292,9 +16292,9 @@ always @(posedge sys_clk) begin
         main_litedramcore_bankmachine5_trascon_count <= 3'd0;
         main_litedramcore_bankmachine5_trtpcon_ready <= 1'd0;
         main_litedramcore_bankmachine5_trtpcon_count <= 1'd0;
-        main_litedramcore_bankmachine6_level <= 5'd0;
-        main_litedramcore_bankmachine6_produce <= 4'd0;
-        main_litedramcore_bankmachine6_consume <= 4'd0;
+        main_litedramcore_bankmachine6_level <= 3'd0;
+        main_litedramcore_bankmachine6_produce <= 2'd0;
+        main_litedramcore_bankmachine6_consume <= 2'd0;
         main_litedramcore_bankmachine6_pipe_valid_source_valid <= 1'd0;
         main_litedramcore_bankmachine6_row_opened <= 1'd0;
         main_litedramcore_bankmachine6_twtpcon_ready <= 1'd0;
@@ -16305,9 +16305,9 @@ always @(posedge sys_clk) begin
         main_litedramcore_bankmachine6_trascon_count <= 3'd0;
         main_litedramcore_bankmachine6_trtpcon_ready <= 1'd0;
         main_litedramcore_bankmachine6_trtpcon_count <= 1'd0;
-        main_litedramcore_bankmachine7_level <= 5'd0;
-        main_litedramcore_bankmachine7_produce <= 4'd0;
-        main_litedramcore_bankmachine7_consume <= 4'd0;
+        main_litedramcore_bankmachine7_level <= 3'd0;
+        main_litedramcore_bankmachine7_produce <= 2'd0;
+        main_litedramcore_bankmachine7_consume <= 2'd0;
         main_litedramcore_bankmachine7_pipe_valid_source_valid <= 1'd0;
         main_litedramcore_bankmachine7_row_opened <= 1'd0;
         main_litedramcore_bankmachine7_twtpcon_ready <= 1'd0;
@@ -27208,11 +27208,11 @@ IOBUF IOBUF_63(
 );
 
 //------------------------------------------------------------------------------
-// Memory storage: 16-words x 24-bit
+// Memory storage: 4-words x 24-bit
 //------------------------------------------------------------------------------
 // Port 0 | Read: ----  | Write: Sync | Mode: Read-First 
 // Port 1 | Read: Async | Write: ---- | 
-reg [23:0] storage[0:15];
+reg [23:0] storage[0:3];
 always @(posedge sys_clk) begin
 	if (main_litedramcore_bankmachine0_wrport_we)
 		storage[main_litedramcore_bankmachine0_wrport_adr] <= main_litedramcore_bankmachine0_wrport_dat_w;
@@ -27223,11 +27223,11 @@ assign main_litedramcore_bankmachine0_rdport_dat_r = storage[main_litedramcore_b
 
 
 //------------------------------------------------------------------------------
-// Memory storage_1: 16-words x 24-bit
+// Memory storage_1: 4-words x 24-bit
 //------------------------------------------------------------------------------
 // Port 0 | Read: ----  | Write: Sync | Mode: Read-First 
 // Port 1 | Read: Async | Write: ---- | 
-reg [23:0] storage_1[0:15];
+reg [23:0] storage_1[0:3];
 always @(posedge sys_clk) begin
 	if (main_litedramcore_bankmachine1_wrport_we)
 		storage_1[main_litedramcore_bankmachine1_wrport_adr] <= main_litedramcore_bankmachine1_wrport_dat_w;
@@ -27238,11 +27238,11 @@ assign main_litedramcore_bankmachine1_rdport_dat_r = storage_1[main_litedramcore
 
 
 //------------------------------------------------------------------------------
-// Memory storage_2: 16-words x 24-bit
+// Memory storage_2: 4-words x 24-bit
 //------------------------------------------------------------------------------
 // Port 0 | Read: ----  | Write: Sync | Mode: Read-First 
 // Port 1 | Read: Async | Write: ---- | 
-reg [23:0] storage_2[0:15];
+reg [23:0] storage_2[0:3];
 always @(posedge sys_clk) begin
 	if (main_litedramcore_bankmachine2_wrport_we)
 		storage_2[main_litedramcore_bankmachine2_wrport_adr] <= main_litedramcore_bankmachine2_wrport_dat_w;
@@ -27253,11 +27253,11 @@ assign main_litedramcore_bankmachine2_rdport_dat_r = storage_2[main_litedramcore
 
 
 //------------------------------------------------------------------------------
-// Memory storage_3: 16-words x 24-bit
+// Memory storage_3: 4-words x 24-bit
 //------------------------------------------------------------------------------
 // Port 0 | Read: ----  | Write: Sync | Mode: Read-First 
 // Port 1 | Read: Async | Write: ---- | 
-reg [23:0] storage_3[0:15];
+reg [23:0] storage_3[0:3];
 always @(posedge sys_clk) begin
 	if (main_litedramcore_bankmachine3_wrport_we)
 		storage_3[main_litedramcore_bankmachine3_wrport_adr] <= main_litedramcore_bankmachine3_wrport_dat_w;
@@ -27268,11 +27268,11 @@ assign main_litedramcore_bankmachine3_rdport_dat_r = storage_3[main_litedramcore
 
 
 //------------------------------------------------------------------------------
-// Memory storage_4: 16-words x 24-bit
+// Memory storage_4: 4-words x 24-bit
 //------------------------------------------------------------------------------
 // Port 0 | Read: ----  | Write: Sync | Mode: Read-First 
 // Port 1 | Read: Async | Write: ---- | 
-reg [23:0] storage_4[0:15];
+reg [23:0] storage_4[0:3];
 always @(posedge sys_clk) begin
 	if (main_litedramcore_bankmachine4_wrport_we)
 		storage_4[main_litedramcore_bankmachine4_wrport_adr] <= main_litedramcore_bankmachine4_wrport_dat_w;
@@ -27283,11 +27283,11 @@ assign main_litedramcore_bankmachine4_rdport_dat_r = storage_4[main_litedramcore
 
 
 //------------------------------------------------------------------------------
-// Memory storage_5: 16-words x 24-bit
+// Memory storage_5: 4-words x 24-bit
 //------------------------------------------------------------------------------
 // Port 0 | Read: ----  | Write: Sync | Mode: Read-First 
 // Port 1 | Read: Async | Write: ---- | 
-reg [23:0] storage_5[0:15];
+reg [23:0] storage_5[0:3];
 always @(posedge sys_clk) begin
 	if (main_litedramcore_bankmachine5_wrport_we)
 		storage_5[main_litedramcore_bankmachine5_wrport_adr] <= main_litedramcore_bankmachine5_wrport_dat_w;
@@ -27298,11 +27298,11 @@ assign main_litedramcore_bankmachine5_rdport_dat_r = storage_5[main_litedramcore
 
 
 //------------------------------------------------------------------------------
-// Memory storage_6: 16-words x 24-bit
+// Memory storage_6: 4-words x 24-bit
 //------------------------------------------------------------------------------
 // Port 0 | Read: ----  | Write: Sync | Mode: Read-First 
 // Port 1 | Read: Async | Write: ---- | 
-reg [23:0] storage_6[0:15];
+reg [23:0] storage_6[0:3];
 always @(posedge sys_clk) begin
 	if (main_litedramcore_bankmachine6_wrport_we)
 		storage_6[main_litedramcore_bankmachine6_wrport_adr] <= main_litedramcore_bankmachine6_wrport_dat_w;
@@ -27313,11 +27313,11 @@ assign main_litedramcore_bankmachine6_rdport_dat_r = storage_6[main_litedramcore
 
 
 //------------------------------------------------------------------------------
-// Memory storage_7: 16-words x 24-bit
+// Memory storage_7: 4-words x 24-bit
 //------------------------------------------------------------------------------
 // Port 0 | Read: ----  | Write: Sync | Mode: Read-First 
 // Port 1 | Read: Async | Write: ---- | 
-reg [23:0] storage_7[0:15];
+reg [23:0] storage_7[0:3];
 always @(posedge sys_clk) begin
 	if (main_litedramcore_bankmachine7_wrport_we)
 		storage_7[main_litedramcore_bankmachine7_wrport_adr] <= main_litedramcore_bankmachine7_wrport_dat_w;
@@ -27620,5 +27620,5 @@ FDPE #(
 endmodule
 
 // -----------------------------------------------------------------------------
-//  Auto-Generated by LiteX on 2026-11-19 19:34:45.
+//  Auto-Generated by LiteX on 2026-11-25 08:08:20.
 //------------------------------------------------------------------------------

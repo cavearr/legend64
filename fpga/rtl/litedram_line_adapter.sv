@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// litedram_line_adapter: the cache's line handshake and the SoC's controller-register handshake
+// litedram_line_adapter: the cache's line handshake (two-phase) and the SoC's controller-register handshake
 // onto a LiteDRAM core's native user port (512-bit data: one cache line per command) and its
 // Wishbone control port. Runs on the controller's clock; both requests come from the system
 // clock domain as held-steady levels and are synchronised here.
 module litedram_line_adapter #(
-    parameter int LINE_BITS = 24
+    parameter int LINE_BITS = 24,
+    parameter bit SYNC      = 1'b0   // the cache is on this clock: its request needs no synchroniser
 ) (
     input  logic                 clk,
     input  logic                 rst,
 
     // cache line port
-    input  logic                 req,        // asynchronous, level
+    input  logic                 req,        // asynchronous; each change of level is a request
     input  logic                 we,
     input  logic [LINE_BITS-1:0] line,
     input  logic [511:0]         wdata,
@@ -49,43 +50,63 @@ module litedram_line_adapter #(
     input  logic [31:0]          wb_dat_r
 );
   // ------------------------------------------------------------------ line port
-  typedef enum logic [1:0] {A_IDLE, A_CMD, A_WAIT, A_ACK} astate_e;
-  astate_e state;
+  // A request is a change of level of req, the answer a change of level of ack (see legend_cache).
+  // A write is answered as soon as its line is in the buffer here and goes to the controller
+  // behind that: the cache, which writes a modified line only to read another into its place,
+  // gets on with the read. The controller is given the write's command before any later read's,
+  // and it keeps the commands for one bank in order, so a later read of the same line finds it.
   (* ASYNC_REG = "TRUE" *) logic [1:0] req_s;
-  logic cmd_done, wd_done, we_q;
+  logic                 req_seen, new_req;
+  logic                 wb_valid, wb_cmd_done, wb_wd_done, wb_cmd_now;
+  logic [LINE_BITS-1:0] wb_line, rd_line;
+  logic [511:0]         wb_data;
+  typedef enum logic [1:0] {A_IDLE, A_RCMD, A_RWAIT} astate_e;
+  astate_e state;
 
-  assign cmd_addr    = line;
-  assign cmd_we      = we_q;
-  assign cmd_valid   = state == A_CMD && !cmd_done;
-  assign wdata_valid = state == A_CMD && we_q && !wd_done;
-  assign wdata_data  = wdata;
+  logic req_now;
+  assign req_now     = SYNC ? req : req_s[1];
+  assign new_req     = req_now != req_seen;
+  assign wb_cmd_now  = wb_valid && !wb_cmd_done;
+  assign cmd_valid   = wb_cmd_now || state == A_RCMD;
+  assign cmd_we      = wb_cmd_now;
+  assign cmd_addr    = wb_cmd_now ? wb_line : rd_line;
+  assign wdata_valid = wb_valid && !wb_wd_done;
+  assign wdata_data  = wb_data;
   assign wdata_we    = '1;
   assign rdata_ready = 1'b1;
-  assign ack         = state == A_ACK;
 
   always_ff @(posedge clk) begin
     req_s <= {req_s[0], req};
     if (rst) begin
-      state <= A_IDLE;
-      req_s <= '0; we_q <= 1'b0; cmd_done <= 1'b0; wd_done <= 1'b0; rdata <= '0;
+      state <= A_IDLE; ack <= 1'b0;
+      req_seen <= req_now;          // whatever level the request line is at is not a request
+      wb_valid <= 1'b0; wb_cmd_done <= 1'b0; wb_wd_done <= 1'b0;
+      wb_line <= '0; rd_line <= '0; wb_data <= '0; rdata <= '0;
     end else begin
+      // the buffered write drains whatever else is going on
+      if (wb_cmd_now && cmd_ready) wb_cmd_done <= 1'b1;
+      if (wdata_valid && wdata_ready) wb_wd_done <= 1'b1;
+      if (wb_valid && (wb_cmd_done || cmd_ready) && (wb_wd_done || wdata_ready)) wb_valid <= 1'b0;
       unique case (state)
-        A_IDLE: if (req_s[1]) begin
-          we_q <= we; cmd_done <= 1'b0; wd_done <= 1'b0;
-          state <= A_CMD;
+        A_IDLE: if (new_req) begin
+          if (!we) begin
+            req_seen <= req_now;
+            rd_line  <= line;
+            state    <= A_RCMD;
+          end else if (!wb_valid) begin
+            req_seen <= req_now;
+            wb_line  <= line; wb_data <= wdata;
+            wb_valid <= 1'b1; wb_cmd_done <= 1'b0; wb_wd_done <= 1'b0;
+            ack      <= !ack;
+          end
         end
-        A_CMD: begin
-          if (cmd_valid && cmd_ready) cmd_done <= 1'b1;
-          if (wdata_valid && wdata_ready) wd_done <= 1'b1;
-          if (we_q) begin
-            if ((cmd_done || cmd_ready) && (wd_done || wdata_ready)) state <= A_ACK;
-          end else if (cmd_done || cmd_ready) state <= A_WAIT;
-        end
-        A_WAIT: if (rdata_valid) begin
+        A_RCMD: if (!wb_cmd_now && cmd_ready) state <= A_RWAIT;
+        A_RWAIT: if (rdata_valid) begin
           rdata <= rdata_data;
-          state <= A_ACK;
+          ack   <= !ack;
+          state <= A_IDLE;
         end
-        A_ACK: if (!req_s[1]) state <= A_IDLE;
+        default: state <= A_IDLE;
       endcase
     end
   end

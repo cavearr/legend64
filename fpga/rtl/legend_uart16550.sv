@@ -3,12 +3,18 @@
 // Byte-wide registers at offsets 0..7. The line always runs 8N1 at BAUD, derived from the
 // system clock by a fractional divider: the divisor latch is stored and read back but has no
 // effect. 16-byte receive FIFO; receive-data and transmitter-empty interrupts.
+// The divider works from the clock's measured frequency (clk_hz, from legend_freq) once that is
+// known, so a bitstream whose MMCM has been reprogrammed keeps its baud rate; until then from
+// CLK_HZ, or, with WAIT_MEASURED, not at all -- the line stays idle for the quarter of a second
+// the measurement takes rather than send the monitor's first lines at the wrong rate.
 module legend_uart16550 #(
     parameter int unsigned CLK_HZ = 25_000_000,
-    parameter int unsigned BAUD   = 115_200
+    parameter int unsigned BAUD   = 115_200,
+    parameter bit          WAIT_MEASURED = 1'b0
 ) (
     input  logic       clk,
     input  logic       rst,
+    input  logic [31:0] clk_hz,    // this clock's measured frequency, 0 until known
     input  logic       sel,        // one-cycle access strobe
     input  logic       we,
     input  logic [2:0] addr,
@@ -19,15 +25,28 @@ module legend_uart16550 #(
     output logic       tx
 );
   // ---------------------------------------------------------------- baud ticks (16x and 1x)
-  // phase accumulator: tick16 fires at 16 * BAUD on average
-  localparam int unsigned INC = int'((64'd16 * BAUD * 64'd65536) / CLK_HZ);
-  logic [16:0] acc;
+  // phase accumulator: 16 * BAUD is added every cycle, and each time the sum passes the clock's
+  // frequency that is taken off and tick16 fires -- 16 * BAUD times a second, whatever the clock,
+  // with no division. The sum and the sum less the frequency are formed side by side and the
+  // sign of the second chooses; the frequency arrives through a register, so its own path
+  // (a slowly changing count from another clock's gate) is not in the adders'.
+  localparam logic [32:0] STEP = 33'(16 * BAUD);
+  logic [31:0] hz_q;
+  logic        hz_known;
+  logic [32:0] acc, acc_step, acc_wrap;
   logic        tick16;
+  assign acc_step = acc + STEP;
+  assign acc_wrap = acc + STEP - {1'b0, hz_q};
   always_ff @(posedge clk) begin
-    if (rst) acc <= '0;
-    else     acc <= {1'b0, acc[15:0]} + 17'(INC);
+    hz_q     <= clk_hz != 32'd0 ? clk_hz : 32'(CLK_HZ);
+    hz_known <= clk_hz != 32'd0 || !WAIT_MEASURED;
+    if (rst || !hz_known) begin
+      acc <= '0; tick16 <= 1'b0;
+    end else begin
+      tick16 <= !acc_wrap[32];                      // the sum has reached the frequency
+      acc    <= acc_wrap[32] ? acc_step : acc_wrap;
+    end
   end
-  assign tick16 = acc[16];
 
   // ---------------------------------------------------------------- registers
   logic [7:0] ier, lcr, mcr, scr, dll, dlm;

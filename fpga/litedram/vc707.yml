@@ -7,7 +7,7 @@
     "cpu":              "None",
     "speedgrade":       -2,
     "memtype":          "DDR3",
-    "cmd_latency":      1,
+    "cmd_latency":      0,
     "sdram_module":     "MT8JTF12864",
     "sdram_module_nb":  8,
     "sdram_rank_nb":    1,
@@ -18,7 +18,7 @@
     "input_clk_freq":   200e6,
     "sys_clk_freq":     100e6,
     "iodelay_clk_freq": 200e6,
-    "cmd_buffer_depth": 16,
+    "cmd_buffer_depth": 4,
     "user_ports": {
         # not blocked until init_done: liblitedram tests the memory through this port before it sets that flag
         "native_0": {"type": "native", "block_until_ready": False}

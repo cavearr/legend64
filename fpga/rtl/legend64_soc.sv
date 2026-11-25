@@ -23,7 +23,9 @@ module legend64_soc #(
     parameter logic [31:0] BUILD_ID = 32'h0,
     parameter              BOOT_HEX = "boot.hex",
     parameter int          CACHE_LINES_LOG2 = 10,   // cache size: 64-byte lines, so 10 is 64 KiB
-    parameter int          TLB_ENTRIES      = 8
+    parameter int          TLB_ENTRIES      = 8,
+    parameter bit          UART_WAIT_MEASURED = 1'b0,  // the UART idles until clk_meas_hz is known (see legend_uart16550)
+    parameter bit          MEM_SYNC = 1'b0             // the memory controller runs on clk (see legend_cache)
 ) (
     input  logic         clk,
     input  logic         rst,          // synchronous
@@ -140,13 +142,17 @@ module legend64_soc #(
   logic [29:0] e_addr;
   logic [63:0] e_wdata, e_rdata;
   logic [7:0]  e_be;
-  legend_cache #(.LINES_LOG2(CACHE_LINES_LOG2)) u_cache (
+  logic [31:0] st_rd_n, st_rd_cyc, st_wr_n, st_wr_cyc;
+  logic [15:0] st_rd_max, st_wr_max;
+  legend_cache #(.LINES_LOG2(CACHE_LINES_LOG2), .MEM_SYNC(MEM_SYNC)) u_cache (
       .clk, .rst(!core_rst_n),
       .i_req(i_req && i_ddr), .i_addr(imem_addr[29:0]), .i_gnt(c_i_gnt), .i_rvalid(c_i_rvalid), .i_rdata(c_i_rdata),
       .d_req(dmem_req && d_ddr), .d_we(dmem_we), .d_addr(dmem_addr[29:0]), .d_wdata(dmem_wdata), .d_be(dmem_be),
       .d_gnt(c_d_gnt), .d_rvalid(c_d_rvalid), .d_rdata(c_d_rdata),
       .e_req, .e_we, .e_addr, .e_wdata, .e_be, .e_gnt, .e_rvalid, .e_rdata,
-      .mem_req, .mem_we, .mem_addr, .mem_wdata, .mem_ack, .mem_rdata
+      .mem_req, .mem_we, .mem_addr, .mem_wdata, .mem_ack, .mem_rdata,
+      .stat_rd_count(st_rd_n), .stat_rd_cycles(st_rd_cyc), .stat_wr_count(st_wr_n), .stat_wr_cycles(st_wr_cyc),
+      .stat_rd_max(st_rd_max), .stat_wr_max(st_wr_max)
   );
 
   // ------------------------------------------------------------------ peripherals
@@ -209,8 +215,8 @@ module legend64_soc #(
       .fl_addr, .fl_dq_i, .fl_dq_o, .fl_dq_t, .fl_ce_n, .fl_oe_n, .fl_we_n, .fl_adv_n
   );
 
-  legend_uart16550 #(.CLK_HZ(CLK_HZ), .BAUD(BAUD)) u_uart (
-      .clk, .rst(!core_rst_n),
+  legend_uart16550 #(.CLK_HZ(CLK_HZ), .BAUD(BAUD), .WAIT_MEASURED(UART_WAIT_MEASURED)) u_uart (
+      .clk, .rst(!core_rst_n), .clk_hz(clk_meas_hz),
       .sel(mmio_acc && sel_uart), .we(b_we), .addr(b_addr[2:0]),
       .wdata(b_wdata[{b_addr[2:0], 3'b000}+:8]), .rdata(uart_q), .irq(uart_irq),
       .rx(uart_rx), .tx(uart_tx)
@@ -266,6 +272,10 @@ module legend64_soc #(
           32'h2000_0000: mmio_q <= {19'b0, btn, dip, 24'b0, led};
           32'h2000_0008: mmio_q <= {CLK_HZ, 14'b0, ddr_soft, ddr_ready, pcs_status};
           32'h2000_0010: mmio_q <= {clk_meas_hz, BUILD_ID};
+          // the memory behind the cache: reads and writes of a line, and the clock cycles they waited
+          32'h2000_0020: mmio_q <= {st_rd_cyc, st_rd_n};
+          32'h2000_0028: mmio_q <= {st_wr_cyc, st_wr_n};
+          32'h2000_0030: mmio_q <= {32'b0, st_wr_max, st_rd_max};
           default:       mmio_q <= '0;
         endcase
       end

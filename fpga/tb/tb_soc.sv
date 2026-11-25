@@ -32,18 +32,18 @@ module tb;
   // ---------------------------------------------------------------- memory
   logic [511:0] lines[int];
   int delay = 0;
+  logic mem_req_seen = 0;
   always @(posedge clk) begin
     cycles <= cycles + 1;
-    if (mem_req && !mem_ack) begin
+    if (mem_req != mem_req_seen) begin   // two-phase: a change of mem_req is a request
       delay <= delay + 1;
       if (delay == 6) begin
         if (mem_we) begin lines[int'(mem_addr)] = mem_wdata; writes <= writes + 1; end
         else begin mem_rdata <= lines.exists(int'(mem_addr)) ? lines[int'(mem_addr)] : {16{32'hdeadbeef}}; reads <= reads + 1; end
-        mem_ack <= 1;
+        mem_ack <= !mem_ack; mem_req_seen <= mem_req;   // ...and a change of mem_ack the answer
       end
     end else begin
       delay <= 0;
-      if (!mem_req) mem_ack <= 0;
     end
     if (cycles > max_cycles) begin $display("\n@@ timeout"); $finish; end
   end

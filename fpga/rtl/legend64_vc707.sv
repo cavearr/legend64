@@ -54,7 +54,11 @@ module legend64_vc707 #(
     parameter int          CACHE_LINES_LOG2 = 10,
     parameter int          TLB_ENTRIES      = 8,
     parameter int          TX_IFG           = 12,    // Ethernet transmit inter-frame gap, bytes
-    parameter bit          RECONFIG         = 1'b1   // software can reload the FPGA from flash (ICAPE2)
+    parameter bit          RECONFIG         = 1'b1,  // software can reload the FPGA from flash (ICAPE2)
+    // The core on the memory controller's own clock (LiteDRAM only): no MMCM, no synchronisers
+    // between cache and controller, and the DDR3 pins at four times the core clock whatever
+    // that is -- changing the controller PLL's dividers changes both together. SYS_DIV is unused.
+    parameter bit          SYNC_CLK         = 1'b0
 ) (
     input  wire        sys_clk_p,
     input  wire        sys_clk_n,
@@ -103,6 +107,7 @@ module legend64_vc707 #(
   // (fpga/litedram: the boot monitor initialises and levels it through its control port).
   // Both give a controller clock mem_clk, from which the system clocks are derived.
   wire         mem_clk, mem_rst, calib_done;
+  wire         clk_ref200;   // the board's 200 MHz clock, where the controller does not hide it (LiteDRAM)
   wire         mem_req, mem_we, mem_ack;
   wire [23:0]  mem_addr;
   wire [511:0] mem_wdata, mem_rdata;
@@ -134,6 +139,7 @@ module legend64_vc707 #(
         .app_addr, .app_cmd, .app_en, .app_wdf_data, .app_wdf_end, .app_wdf_mask, .app_wdf_wren,
         .app_rd_data, .app_rd_data_valid, .app_rdy, .app_wdf_rdy
     );
+    assign clk_ref200 = 1'b0;
     assign dcsr_ack   = dcsr_req;     // no controller registers
     assign dcsr_rdata = 32'h0;
   end else begin : g_ld
@@ -148,6 +154,7 @@ module legend64_vc707 #(
     wire         wb_cyc, wb_stb, wb_we, wb_ack;
 
     IBUFDS u_ibuf_clk (.I(sys_clk_p), .IB(sys_clk_n), .O(clk200));
+    assign clk_ref200 = clk200;
     litedram_core u_litedram (
         .clk(clk200), .rst(sys_rst), .pll_locked(), .user_clk(mem_clk), .user_rst(mem_rst),
         .init_done, .init_error(),
@@ -165,7 +172,7 @@ module legend64_vc707 #(
         .wb_ctrl_cyc(wb_cyc), .wb_ctrl_stb(wb_stb), .wb_ctrl_we(wb_we), .wb_ctrl_ack(wb_ack),
         .wb_ctrl_err(), .wb_ctrl_cti(3'b000), .wb_ctrl_bte(2'b00)
     );
-    litedram_line_adapter u_adapter (
+    litedram_line_adapter #(.SYNC(SYNC_CLK)) u_adapter (
         .clk(mem_clk), .rst(mem_rst),
         .req(mem_req), .we(mem_we), .line(mem_addr), .wdata(mem_wdata), .ack(mem_ack), .rdata(mem_rdata),
         .csr_req(dcsr_req), .csr_we(dcsr_we), .csr_addr(dcsr_addr), .csr_wdata(dcsr_wdata),
@@ -179,7 +186,11 @@ module legend64_vc707 #(
   end endgenerate
 
   // ------------------------------------------------------------------ system clocks
-  wire clk_sys, clk_mac, clk_fb, clk_sys_u, clk_mac_u, mmcm_locked;
+  // (with SYNC_CLK nothing reads the MMCM and the tools remove it; it keeps its place and its
+  // name here because the constraints and the re-clocking scripts find it by name)
+  wire clk_sys, clk_sys_b, clk_mac, clk_fb, clk_sys_u, clk_mac_u, mmcm_locked, mmcm_locked_raw;
+  assign clk_sys     = SYNC_CLK ? mem_clk : clk_sys_b;
+  assign mmcm_locked = SYNC_CLK ? !mem_rst : mmcm_locked_raw;
   MMCME2_BASE #(
       .CLKIN1_PERIOD(LITEDRAM ? 10.000 : 5.000), .DIVCLK_DIVIDE(1),
       .CLKFBOUT_MULT_F(LITEDRAM ? 10.000 : 5.000),   // 1 GHz VCO from 100 or 200 MHz
@@ -188,9 +199,9 @@ module legend64_vc707 #(
       .CLKIN1(mem_clk), .CLKFBIN(clk_fb), .CLKFBOUT(clk_fb), .CLKFBOUTB(),
       .CLKOUT0(clk_sys_u), .CLKOUT0B(), .CLKOUT1(clk_mac_u), .CLKOUT1B(), .CLKOUT2(), .CLKOUT2B(),
       .CLKOUT3(), .CLKOUT3B(), .CLKOUT4(), .CLKOUT5(), .CLKOUT6(),
-      .LOCKED(mmcm_locked), .PWRDWN(1'b0), .RST(mem_rst)
+      .LOCKED(mmcm_locked_raw), .PWRDWN(1'b0), .RST(mem_rst)
   );
-  BUFG u_bufg_sys (.I(clk_sys_u), .O(clk_sys));
+  BUFG u_bufg_sys (.I(clk_sys_u), .O(clk_sys_b));
   BUFG u_bufg_mac (.I(clk_mac_u), .O(clk_mac));
 
   // reset and calibration status into the system clock
@@ -230,11 +241,20 @@ module legend64_vc707 #(
   wire        fl_dq_t, reconfig;
   // the core clock, measured against the memory controller's clock: the 200 MHz board clock
   // itself with the Xilinx interface, half of it with LiteDRAM
+  // (on the controller's own clock that would measure the clock against itself: the board's
+  // 200 MHz clock is the reference then)
   wire [31:0] clk_meas_hz;
-  legend_freq #(.REF_HZ(LITEDRAM ? 100_000_000 : 200_000_000)) u_freq (
-      .ref_clk(mem_clk), .ref_rst(mem_rst), .clk(clk_sys), .rst(rst_sys), .hz(clk_meas_hz));
+  wire        freq_ref;
+  generate if (SYNC_CLK) begin : g_fref
+    BUFG u_bufg_ref (.I(clk_ref200), .O(freq_ref));
+  end else begin : g_fmem
+    assign freq_ref = mem_clk;
+  end endgenerate
+  legend_freq #(.REF_HZ((LITEDRAM && !SYNC_CLK) ? 100_000_000 : 200_000_000)) u_freq (
+      .ref_clk(freq_ref), .ref_rst(mem_rst), .clk(clk_sys), .rst(rst_sys), .hz(clk_meas_hz));
   legend64_soc #(.CLK_HZ(CLK_HZ), .BUILD_ID(BUILD_ID), .BOOT_HEX(BOOT_HEX),
-                .CACHE_LINES_LOG2(CACHE_LINES_LOG2), .TLB_ENTRIES(TLB_ENTRIES)) u_soc (
+                .CACHE_LINES_LOG2(CACHE_LINES_LOG2), .TLB_ENTRIES(TLB_ENTRIES),
+                .UART_WAIT_MEASURED(1'b1), .MEM_SYNC(SYNC_CLK)) u_soc (
       .clk(clk_sys), .rst(rst_sys), .ddr_ready(ddr_ready || LITEDRAM), .ddr_soft(LITEDRAM),
       .clk_meas_hz,
       .mem_req, .mem_we, .mem_addr, .mem_wdata, .mem_ack, .mem_rdata,

@@ -15,12 +15,21 @@
 // granted depends on registers and on the device's request, never on the core's request, which
 // arrives late in the cycle: the core's grant must not wait for it.
 //
-// Memory side: a four-phase request/acknowledge handshake carrying a whole line. mem_addr,
-// mem_we and mem_wdata are held steady while mem_req is high, and mem_rdata is steady while
-// mem_ack is high, so the other side may sit in a different clock domain.
+// Memory side: a two-phase request/acknowledge handshake carrying a whole line, for a memory
+// in another clock domain. Each request is a change of level of mem_req and each answer a
+// change of level of mem_ack, so a transaction crosses the domains once each way and the next
+// can follow at once (the four-phase form before it crossed twice each way). mem_addr, mem_we
+// and mem_wdata are steady from the change of mem_req until the answer; mem_rdata is steady
+// from the answer to a read until the answer to the next read. A write may be answered before
+// it has reached the memory (the adapter keeps the line and writes it behind the read that
+// follows), which is what makes replacing a modified line cost little more than a read.
+//
+// stat_*: how many reads and writes of the memory there have been and how many clock cycles
+// they waited in all (request to answer, both crossings included), and the longest of each.
 module legend_cache #(
     parameter int LINES_LOG2 = 10,   // 1024 lines = 64 KiB
-    parameter int ADDR_BITS  = 30    // 1 GiB
+    parameter int ADDR_BITS  = 30,   // 1 GiB
+    parameter bit MEM_SYNC   = 1'b0  // the memory side is on this clock: mem_ack needs no synchroniser
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -54,12 +63,19 @@ module legend_cache #(
     output logic [ADDR_BITS-7:0] mem_addr,   // line number
     output logic [511:0] mem_wdata,
     input  logic        mem_ack,             // asynchronous
-    input  logic [511:0] mem_rdata
+    input  logic [511:0] mem_rdata,
+
+    output logic [31:0] stat_rd_count,
+    output logic [31:0] stat_rd_cycles,
+    output logic [31:0] stat_wr_count,
+    output logic [31:0] stat_wr_cycles,
+    output logic [15:0] stat_rd_max,
+    output logic [15:0] stat_wr_max
 );
   localparam int IW = LINES_LOG2;
   localparam int TW = ADDR_BITS - 6 - IW;
 
-  typedef enum logic [3:0] {S_RUN, S_VREAD, S_VLATCH, S_WB, S_WB_DONE, S_RD, S_FILL, S_RD_DONE, S_REPLAY} state_e;
+  typedef enum logic [3:0] {S_RUN, S_VREAD, S_VLATCH, S_WB, S_RD, S_FILL, S_REPLAY} state_e;
   state_e state;
 
   logic                 i_pend, d_pend, d_pwe, d_psrc, prefer_e, slot_free, take_e;
@@ -103,18 +119,17 @@ module legend_cache #(
   assign i_rdata  = a_line[{i_pa[5:2], 5'b0}+:32];
   assign d_rdata  = b_line[{d_pa[5:3], 6'b0}+:64];
 
-  // memory handshake
-  logic ack_s1, ack_s2;
+  // memory handshake. The synchroniser and the request level are not reset: the other side
+  // knows the level it last saw, and a reset of this side alone must not look like a request.
+  logic ack_s1 = 1'b0, ack_s2 = 1'b0, ack_s3 = 1'b0, ack_ev;
+  initial mem_req = 1'b0;
   always_ff @(posedge clk) begin
-    if (rst) begin
-      ack_s1 <= 1'b0; ack_s2 <= 1'b0;
-    end else begin
-      ack_s1 <= mem_ack;
-      ack_s2 <= ack_s1;
-    end
+    ack_s1 <= mem_ack;
+    ack_s2 <= ack_s1;
+    ack_s3 <= MEM_SYNC ? mem_ack : ack_s2;
   end
-  assign mem_req   = state == S_WB || state == S_RD;
-  assign mem_we    = state == S_WB || state == S_WB_DONE;
+  assign ack_ev    = (MEM_SYNC ? mem_ack : ack_s2) != ack_s3;
+  assign mem_we    = state == S_WB;
   assign mem_addr  = mem_we ? {v_tag[TW-1:0], idx(fill_addr)} : fill_addr[ADDR_BITS-1:6];
   assign mem_wdata = v_line;
 
@@ -183,15 +198,34 @@ module legend_cache #(
           v_line <= b_line;
           v_tag  <= b_tag;
           state  <= (b_tag[15] && b_tag[14]) ? S_WB : S_RD;
+          mem_req <= !mem_req;
         end
-        S_WB:      if (ack_s2)  state <= S_WB_DONE;
-        S_WB_DONE: if (!ack_s2) state <= S_RD;
-        S_RD:      if (ack_s2)  state <= S_FILL;
-        S_FILL:    state <= S_RD_DONE;
-        S_RD_DONE: if (!ack_s2) state <= S_REPLAY;
+        S_WB:      if (ack_ev) begin state <= S_RD; mem_req <= !mem_req; end
+        S_RD:      if (ack_ev) state <= S_FILL;
+        S_FILL:    state <= S_REPLAY;
         S_REPLAY:  state <= S_RUN;
         default:   state <= S_RUN;
       endcase
     end
+  end
+
+  // how long the memory takes
+  logic [15:0] wait_cycles;
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      stat_rd_count <= '0; stat_rd_cycles <= '0; stat_wr_count <= '0; stat_wr_cycles <= '0;
+      stat_rd_max <= '0; stat_wr_max <= '0; wait_cycles <= '0;
+    end else if (state == S_WB || state == S_RD) begin
+      if (ack_ev) begin
+        wait_cycles <= '0;
+        if (state == S_RD) begin
+          stat_rd_count <= stat_rd_count + 32'd1; stat_rd_cycles <= stat_rd_cycles + 32'(wait_cycles) + 32'd1;
+          if (wait_cycles + 16'd1 > stat_rd_max) stat_rd_max <= wait_cycles + 16'd1;
+        end else begin
+          stat_wr_count <= stat_wr_count + 32'd1; stat_wr_cycles <= stat_wr_cycles + 32'(wait_cycles) + 32'd1;
+          if (wait_cycles + 16'd1 > stat_wr_max) stat_wr_max <= wait_cycles + 16'd1;
+        end
+      end else if (wait_cycles != 16'hfffe) wait_cycles <= wait_cycles + 16'd1;
+    end else wait_cycles <= '0;
   end
 endmodule

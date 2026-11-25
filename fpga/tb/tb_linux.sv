@@ -210,18 +210,18 @@ module tb;
   endtask
 
   int delay = 0;
+  logic mem_req_seen = 0;
   always @(posedge clk) begin
     cycles <= cycles + 1;
-    if (mem_req && !mem_ack) begin
+    if (mem_req != mem_req_seen) begin   // two-phase: a change of mem_req is a request
       delay <= delay + 1;
       if (delay == 6) begin
         if (mem_we) begin lines[int'(mem_addr)] = mem_wdata; writes <= writes + 1; end
         else begin mem_rdata <= lines.exists(int'(mem_addr)) ? lines[int'(mem_addr)] : '0; reads <= reads + 1; end
-        mem_ack <= 1;
+        mem_ack <= !mem_ack; mem_req_seen <= mem_req;   // ...and a change of mem_ack the answer
       end
     end else begin
       delay <= 0;
-      if (!mem_req) mem_ack <= 0;
     end
     if (progress != 0 && cycles % progress == 0 && cycles != 0)
       $display("\n@@ cycle %0d: pc=%016x priv=%0d instret=%0d satp=%0d", cycles, dut.u_core.ir_pc, dut.u_core.priv,
