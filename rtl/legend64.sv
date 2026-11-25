@@ -941,6 +941,11 @@ module legend64 #(
   // instruction a pair. Behind a late branch in A, B may be anything but a memory access: it
   // sits in M beside the branch, and if the branch was mispredicted it is dropped there
   // (m2_kill) before it has written its register.
+  // (declared here, before their first use: Vivado takes an identifier used before its declaration
+  // as a new implicit wire, which left dep_a1 and dep_a2 at zero in hardware -- a dependent second
+  // instruction then issued beside the first with the old value of its operand, and the board's
+  // memory test failed on every word while simulation, which resolves the name, passed)
+  logic        x_wen, x_fwen, x_is_load;
   logic       dep_a1, dep_a2, b_latable, b_late;
   logic [2:0] b_k1, b_k2;
   assign dep_a1 = x_wen && b_use1 && rd == b_rs1;
@@ -1033,7 +1038,6 @@ module legend64 #(
                            : (b_req && dmem_gnt));
 
   // value and destination handed to M
-  logic        x_wen, x_fwen, x_is_load;
   logic [63:0] x_val;
   always_comb begin
     x_is_load = op_load || op_loadfp || is_lr;

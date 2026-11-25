@@ -23,8 +23,12 @@ module legend_freq #(
 );
   reg [27:0] r_cnt;
   reg        gate;
+  // ref_rst may come from another clock (the controller's reset, when the reference is the board's
+  // 200 MHz): it is taken through two flip-flops here, and the constraints declare the crossing
+  (* ASYNC_REG = "TRUE" *) reg [1:0] rrst_s = 2'b11;
+  always @(posedge ref_clk) rrst_s <= {rrst_s[0], ref_rst};
   always @(posedge ref_clk) begin
-    if (ref_rst) begin
+    if (rrst_s[1]) begin
       r_cnt <= 28'd0; gate <= 1'b0;
     end else if (r_cnt == REF_HZ / 8 - 1) begin
       r_cnt <= 28'd0; gate <= !gate;

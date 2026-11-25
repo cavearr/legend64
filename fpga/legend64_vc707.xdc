@@ -118,6 +118,18 @@ if {[llength [get_pins -quiet u_mmcm/CLKOUT0]]} {
         -group [get_clocks sgmii_refclk]
 }
 
+# The frequency counter of a SYNC_CLK build measures the system clock against the board's 200 MHz itself:
+# its reset synchroniser and its gate synchroniser are the only paths between that raw clock and the clocks
+# the controller's PLL makes from it, and neither has a timing window to meet. Left undeclared they were
+# the worst paths of the design by 4.5 ns and took the tools' effort from the real ones. (Keyed on the
+# reference buffer, not on the MMCM: the unused MMCM is still there when these constraints are read.)
+if {[llength [get_cells -quiet g_fref.u_bufg_ref]]} {
+    set raw_clk [get_clocks sys_clk_p]
+    set pll_clks {}
+    foreach c [get_clocks -include_generated_clocks sys_clk_p] { if {$c ne $raw_clk} {lappend pll_clks $c} }
+    set_false_path -from $pll_clks -to $raw_clk
+    set_false_path -from $raw_clk -to $pll_clks
+}
 set_false_path -to [get_ports {LED[*] UART_TX eth_rst_n bpi_addr[*] bpi_dq[*] bpi_ce_n bpi_oe_n bpi_we_n bpi_adv_n}]
 set_false_path -from [get_ports {GPIO_DIP_SW[*] GPIO_SW[*] UART_RX sys_rst bpi_dq[*]}]
 

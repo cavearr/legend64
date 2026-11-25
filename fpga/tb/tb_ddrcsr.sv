@@ -4,7 +4,7 @@
 // cannot succeed, but every controller-register access goes through the SoC's stalled
 // register window and its handshake, and the monitor must still reach its prompt.
 `timescale 1ns / 1ps
-module tb;
+module tb #(parameter bit DUAL_ISSUE = 1'b0);
   logic clk = 0, mac_clk = 0, cclk = 0, rst = 1;
   always #10 clk = ~clk;
   always #4 mac_clk = ~mac_clk;
@@ -19,7 +19,7 @@ module tb;
   logic [31:0]  dcsr_wdata, dcsr_rdata;
   longint cycles = 0, max_cycles = 300_000_000, csr_rd = 0, csr_wr = 0;
 
-  legend64_soc #(.CLK_HZ(50_000_000), .BAUD(3_000_000), .BUILD_ID(32'h51a0_0003),
+  legend64_soc #(.CLK_HZ(50_000_000), .BAUD(3_000_000), .BUILD_ID(32'h51a0_0003), .DUAL_ISSUE(DUAL_ISSUE),
                 .BOOT_HEX("build/fpga/boot.hex")) dut (
       .clk, .rst, .ddr_ready(1'b1), .ddr_soft(1'b1),
       .dcsr_req, .dcsr_we, .dcsr_addr, .dcsr_wdata, .dcsr_ack, .dcsr_rdata,
