@@ -255,10 +255,12 @@ module legend64 #(
   logic        l_taken, l_mis, x_hold, m2_kill;
 
   // Dual issue writes two registers a cycle. Each write port has its own memory (regs, regs_b)
-  // and rf_lvt says which of the two holds a register's latest value.
+  // and a register's value is the exclusive-or of the two: a port writes its data xor-ed with
+  // what the other memory holds for that register. Reading is then two memory reads and an xor,
+  // with no table of which memory is current in front of them (that table's 32-way multiplexer
+  // stood at the head of nearly every long path of the core).
   logic [63:0] regs  [32];
   logic [63:0] regs_b[32];
-  logic [31:0] rf_lvt;
   logic [63:0] fregs [32];
 
   // CSR state
@@ -368,8 +370,8 @@ module legend64 #(
   logic        m_fwd_x, m_fwd_f, x_hazard;
   logic        m2_fwd, m_lda, m_ldb_w, x_hazard_raw;
   logic [63:0] rf_a1, rf_a2, rf_b1, rf_b2;
-  assign rf_a1 = (DUAL_ISSUE && rf_lvt[rs1]) ? regs_b[rs1] : regs[rs1];
-  assign rf_a2 = (DUAL_ISSUE && rf_lvt[rs2]) ? regs_b[rs2] : regs[rs2];
+  assign rf_a1 = DUAL_ISSUE ? regs_b[rs1] ^ regs[rs1] : regs[rs1];
+  assign rf_a2 = DUAL_ISSUE ? regs_b[rs2] ^ regs[rs2] : regs[rs2];
   assign m_fwd_x = m_valid && m_wen && !m_la && !m_late;
   assign m_fwd_f = m_valid && m_fwen && !m_load;
   assign m2_fwd  = m2_valid && m2_wen && !m_ldb && !m2_late;
@@ -987,8 +989,8 @@ module legend64 #(
   // operands: the same bypass as A's
   logic [63:0] b_rs1v, b_imm_i, b_imm_s, b_imm_u, b_val;
   logic        b_hazard, b_taken, b_mis;
-  assign rf_b1  = !DUAL_ISSUE ? 64'd0 : rf_lvt[b_rs1] ? regs_b[b_rs1] : regs[b_rs1];
-  assign rf_b2  = !DUAL_ISSUE ? 64'd0 : rf_lvt[b_rs2] ? regs_b[b_rs2] : regs[b_rs2];
+  assign rf_b1  = !DUAL_ISSUE ? 64'd0 : regs_b[b_rs1] ^ regs[b_rs1];
+  assign rf_b2  = !DUAL_ISSUE ? 64'd0 : regs_b[b_rs2] ^ regs[b_rs2];
   assign b_rs1v = b_rs1 == 5'd0 ? 64'd0 : (m2_fwd && m2_rd == b_rs1) ? m2_val : (m_fwd_x && m_rd == b_rs1) ? m_val : rf_b1;
   assign b_rs2v = b_rs2 == 5'd0 ? 64'd0 : (m2_fwd && m2_rd == b_rs2) ? m2_val : (m_fwd_x && m_rd == b_rs2) ? m_val : rf_b2;
   // an operand still being made in M: B must wait unless it can go late
@@ -1420,18 +1422,12 @@ module legend64 #(
   // by address, and not reset (a RAM has no reset; software and the predictor's training give
   // them their contents).
   always_ff @(posedge clk) begin
-    if (m_done && m_wen && !m_shadow) regs[m_rd] <= m_wdata;
-    if (DUAL_ISSUE && m_done && m2_valid && m2_wen && !m2_kill) regs_b[m2_rd] <= m2_wdata;
+    // (never both to one register in a cycle: m_shadow gives it to the second)
+    if (m_done && m_wen && !m_shadow) regs[m_rd] <= DUAL_ISSUE ? m_wdata ^ regs_b[m_rd] : m_wdata;
+    if (DUAL_ISSUE && m_done && m2_valid && m2_wen && !m2_kill) regs_b[m2_rd] <= m2_wdata ^ regs[m2_rd];
     if (m_done && m_fwen) fregs[m_rd] <= m_wdata;
     // one write, so that the table is a memory with one write port to every synthesis tool
     if (bht_we) bht[bht_widx] <= bht_wd;
-  end
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) rf_lvt <= '0;
-    else if (DUAL_ISSUE && m_done) begin
-      if (m_wen && !m_shadow) rf_lvt[m_rd] <= 1'b0;
-      if (m2_valid && m2_wen && !m2_kill) rf_lvt[m2_rd] <= 1'b1;
-    end
   end
   // the return address stack is four registers
   always_ff @(posedge clk or negedge rst_n) begin
@@ -1713,11 +1709,15 @@ module legend64 #(
         minstret <= minstret + (b_go ? 64'd2 : 64'd1);
         if (is_lr) begin resv_valid <= 1'b1; resv_addr <= ea; end
         if (is_sc) resv_valid <= 1'b0;
+        if (op_loadfp) mstatus_fs <= 2'b11;
+      end
+      // What follows belongs to instructions that do not use the data port, so it is enabled by
+      // the half of "done" that does not wait for the address translation and the grant.
+      if (x_done_nm) begin
         if (fp_any) begin
           fflags <= fflags | fpu_flags;
           if (x_fwen || |fpu_flags) mstatus_fs <= 2'b11;
         end
-        if (op_loadfp) mstatus_fs <= 2'b11;
         if (is_mret) begin
           priv         <= mstatus_mpp;
           mstatus_mie  <= mstatus_mpie;
