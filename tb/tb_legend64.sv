@@ -20,7 +20,7 @@ module tb #(
   logic [63:0] imem_addr, dmem_addr, dmem_wdata, dmem_rdata;
   logic [63:0] imem_rdata;
   logic        imem_short;
-  logic        dmem2_req, dmem2_we, dmem2_gnt, d2_ok = 1;
+  logic        dmem2_req, dmem2_we, dmem2_gnt, dmem2_ram, d2_ok = 1;
   logic [5:0]  dmem2_off;
   logic [63:0] dmem2_wdata, dmem2_rdata, d2_addr, d_rd1, d_rd2;
   logic [7:0]  dmem2_be;
@@ -42,7 +42,7 @@ module tb #(
       .clk, .rst_n,
       .imem_req, .imem_addr, .imem_gnt, .imem_rvalid, .imem_rdata, .imem_short,
       .dmem_req, .dmem_we, .dmem_addr, .dmem_wdata, .dmem_be, .dmem_gnt, .dmem_rvalid, .dmem_rdata,
-      .dmem2_req, .dmem2_we, .dmem2_off, .dmem2_wdata, .dmem2_be, .dmem2_gnt, .dmem2_rdata,
+      .dmem2_req, .dmem2_we, .dmem2_off, .dmem2_wdata, .dmem2_be, .dmem2_ram, .dmem2_gnt, .dmem2_rdata,
       .irq_m_ext(1'b0), .irq_m_timer(mtime >= mtimecmp), .irq_m_soft(msip), .irq_s_ext(sext), .time_i(mtime),
       .tr_valid, .tr_pc, .tr_insn, .tr_wen, .tr_fwen, .tr_rd, .tr_wdata,
       .tr2_valid, .tr2_pc, .tr2_insn, .tr2_wen, .tr2_rd, .tr2_wdata,
@@ -138,6 +138,9 @@ module tb #(
   // The linked second access is taken for the RAM only, never for a device; with +nolink never,
   // and with +jitter only some of the time.
   assign dmem2_gnt = d_gnt_q && d2_ok && !nolink && in_ram(dmem_addr);
+  always @(posedge clk) if (dmem2_req && dmem2_ram != in_ram(dmem_addr)) begin
+    $display("DMEM2_RAM MISMATCH addr=%h ram=%b", dmem_addr, dmem2_ram); $stop;
+  end
   assign d2_addr   = {dmem_addr[63:6], dmem2_off};
 
   always @(posedge clk) begin

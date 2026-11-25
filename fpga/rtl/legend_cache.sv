@@ -153,6 +153,14 @@ module legend_cache #(
   assign ack_ev    = (MEM_SYNC ? mem_ack : ack_s2) != ack_s3;
   assign mem_we    = state == S_WB;
   assign mem_addr  = mem_we ? {v_tag[TW-1:0], idx(fill_addr)} : fill_addr[ADDR_BITS-1:6];
+  // The line to be written back is caught from the write port's read in S_VLATCH. Its 512 flip-flops
+  // lie beside block RAMs all over the device, so their enable is a register of its own that the
+  // tools may copy (one state bit reaching all of them was the longest net of the system).
+  (* max_fanout = 32 *) logic v_cap = 1'b0;
+  always_ff @(posedge clk) begin
+    v_cap <= state == S_VREAD;
+    if (v_cap) v_line <= b_line;
+  end
   assign mem_wdata = v_line;
 
   // block RAM port control
@@ -205,7 +213,7 @@ module legend_cache #(
       // the pending requests' details and the line being replaced: loaded before they are used
       i_pa <= '0; d_pa <= '0; d_psrc <= 1'b0; d_pwe <= 1'b0; d_pwd <= '0; d_pbe <= '0;
       d2_pend <= 1'b0; d2_pwe <= 1'b0; d2_poff <= '0; d2_pwd <= '0; d2_pbe <= '0;
-      fill_addr <= '0; v_line <= '0; v_tag <= '0;
+      fill_addr <= '0; v_tag <= '0;
     end else begin
       unique case (state)
         S_RUN: begin
@@ -226,7 +234,6 @@ module legend_cache #(
         // read the line about to be replaced through the write port, after any store has landed
         S_VREAD:  state <= S_VLATCH;
         S_VLATCH: begin
-          v_line <= b_line;
           v_tag  <= b_tag;
           state  <= (b_tag[15] && b_tag[14]) ? S_WB : S_RD;
           mem_req <= !mem_req;

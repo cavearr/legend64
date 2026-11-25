@@ -89,7 +89,7 @@ module legend64_soc #(
   logic [63:0] imem_addr, dmem_addr, dmem_wdata, dmem_rdata;
   logic [63:0] imem_rdata;
   logic        imem_short;
-  logic        dmem2_req, dmem2_we, dmem2_gnt;
+  logic        dmem2_req, dmem2_we, dmem2_gnt, dmem2_ram;
   logic [5:0]  dmem2_off;
   logic [63:0] dmem2_wdata, dmem2_rdata;
   logic [7:0]  dmem2_be;
@@ -107,7 +107,7 @@ module legend64_soc #(
       .clk, .rst_n(core_rst_n),
       .imem_req, .imem_addr, .imem_gnt, .imem_rvalid, .imem_rdata, .imem_short,
       .dmem_req, .dmem_we, .dmem_addr, .dmem_wdata, .dmem_be, .dmem_gnt, .dmem_rvalid, .dmem_rdata,
-      .dmem2_req, .dmem2_we, .dmem2_off, .dmem2_wdata, .dmem2_be, .dmem2_gnt, .dmem2_rdata,
+      .dmem2_req, .dmem2_we, .dmem2_off, .dmem2_wdata, .dmem2_be, .dmem2_ram, .dmem2_gnt, .dmem2_rdata,
       .irq_m_ext, .irq_m_timer(irq_timer), .irq_m_soft(msip), .irq_s_ext, .time_i(mtime),
       .tr_valid(), .tr_pc(), .tr_insn(), .tr_wen(), .tr_fwen(), .tr_rd(), .tr_wdata(),
       .tr2_valid(), .tr2_pc(), .tr2_insn(), .tr2_wen(), .tr2_rd(), .tr2_wdata(),
@@ -162,7 +162,7 @@ module legend64_soc #(
       .i_req(i_req && i_ddr), .i_addr(imem_addr[29:0]), .i_gnt(c_i_gnt), .i_rvalid(c_i_rvalid), .i_rdata(c_i_rdata),
       .d_req(dmem_req && d_ddr && mmio_gnt), .d_we(dmem_we), .d_addr(dmem_addr[29:0]), .d_wdata(dmem_wdata), .d_be(dmem_be),
       .d_gnt(c_d_gnt), .d_rvalid(c_d_rvalid), .d_rdata(c_d_rdata),
-      .d2_req(dmem2_req && d_ddr && mmio_gnt), .d2_we(dmem2_we), .d2_off(dmem2_off), .d2_wdata(dmem2_wdata), .d2_be(dmem2_be),
+      .d2_req(dmem2_req && dmem2_ram && mmio_gnt), .d2_we(dmem2_we), .d2_off(dmem2_off), .d2_wdata(dmem2_wdata), .d2_be(dmem2_be),
       .d2_rdata(dmem2_rdata),
       .e_req, .e_we, .e_addr, .e_wdata, .e_be, .e_gnt, .e_rvalid, .e_rdata,
       .mem_req, .mem_we, .mem_addr, .mem_wdata, .mem_ack, .mem_rdata,
@@ -321,7 +321,7 @@ module legend64_soc #(
   // a device waits for the cache's slot and one to the cache for a device access in flight: rare.
   assign dmem_gnt    = c_d_gnt && mmio_gnt;
   // only the cache takes a linked second access; the boot memory and the devices take the first alone
-  assign dmem2_gnt   = DUAL_ISSUE && LINKED_MEM && d_ddr && dmem_gnt;
+  assign dmem2_gnt   = DUAL_ISSUE && LINKED_MEM && dmem2_ram && dmem_gnt;
   assign dmem_rvalid = boot_d_rv || mmio_rv || c_d_rvalid;
   assign dmem_rdata  = boot_d_rv ? boot_dq
                      : mmio_rv ? (mmio_src == 3'd1 ? {2{plic_q}} : mmio_src == 3'd2 ? {2{eth_q}} : mmio_src == 3'd3 ? {2{dcsr_q}}

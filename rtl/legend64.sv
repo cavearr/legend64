@@ -33,7 +33,8 @@
 // address-misaligned exceptions. wfi is a no-op.
 
 module legend64_tlb #(
-    parameter int N = 8
+    parameter int N = 8,
+    parameter logic [25:0] RAM_PPN_HI = 26'h2   // ppn[43:18] of the main memory's gigabyte (ram)
 ) (
     input  logic        clk,
     input  logic        flush,
@@ -41,6 +42,7 @@ module legend64_tlb #(
     output logic        hit,
     output logic [43:0] ppn,       // already merged with the VPN for superpages
     output logic [4:0]  perm,      // {D, U, X, W, R}
+    output logic        ram,       // the page is in main memory (decided when the entry was filled)
     // a second, independent lookup (the second instruction of a pair); tie vpn2 off if unused
     input  logic [26:0] vpn2,
     output logic        hit2,
@@ -59,33 +61,38 @@ module legend64_tlb #(
   logic [4:0]         e_perm [N];
   logic [$clog2(N)-1:0] next = '0;
 
+  // Both lookups are flat: every entry is compared at once and the answers are OR-ed together, so
+  // the depth does not grow with the number of entries. That needs at most one entry to match,
+  // which the fill keeps true by dropping whatever the new entry's page already matches. What a
+  // superpage takes from the virtual page number is a mask kept with the entry (e_low).
+  logic [N-1:0]  m1, m2, e_ram;
+  logic [17:0]   e_low [N];       // bits of the ppn that come from the entry (the rest from the vpn)
+  function automatic logic match(input int i, input logic [26:0] v);
+    return valid[i] && e_vpn[i][26:18] == v[26:18] &&
+           (e_lvl[i] == 2'd2 || e_vpn[i][17:9] == v[17:9]) &&
+           (e_lvl[i] != 2'd0 || e_vpn[i][8:0] == v[8:0]);
+  endfunction
   always_comb begin
-    hit = 1'b0; ppn = '0; perm = '0;
+    logic [17:0] low1, low2, keep1, keep2;
+    hit = 1'b0; ppn = '0; perm = '0; ram = 1'b0; low1 = '0; keep1 = '0;
+    hit2 = 1'b0; ppn2 = '0; perm2 = '0; low2 = '0; keep2 = '0;
     for (int i = 0; i < N; i++) begin
-      if (valid[i] && e_vpn[i][26:18] == vpn[26:18] &&
-          (e_lvl[i] == 2'd2 || e_vpn[i][17:9] == vpn[17:9]) &&
-          (e_lvl[i] != 2'd0 || e_vpn[i][8:0] == vpn[8:0])) begin
-        hit  = 1'b1;
-        perm = e_perm[i];
-        ppn  = {e_ppn[i][43:18],
-                e_lvl[i] == 2'd2 ? vpn[17:9] : e_ppn[i][17:9],
-                e_lvl[i] != 2'd0 ? vpn[8:0]  : e_ppn[i][8:0]};
-      end
+      m1[i] = match(i, vpn);
+      m2[i] = match(i, vpn2);
+      hit   |= m1[i];
+      perm  |= m1[i] ? e_perm[i] : '0;
+      ram   |= m1[i] & e_ram[i];
+      ppn[43:18] |= m1[i] ? e_ppn[i][43:18] : '0;
+      low1  |= m1[i] ? (e_ppn[i][17:0] & e_low[i]) : '0;
+      keep1 |= m1[i] ? e_low[i] : '0;
+      hit2  |= m2[i];
+      perm2 |= m2[i] ? e_perm[i] : '0;
+      ppn2[43:18] |= m2[i] ? e_ppn[i][43:18] : '0;
+      low2  |= m2[i] ? (e_ppn[i][17:0] & e_low[i]) : '0;
+      keep2 |= m2[i] ? e_low[i] : '0;
     end
-  end
-  always_comb begin
-    hit2 = 1'b0; ppn2 = '0; perm2 = '0;
-    for (int i = 0; i < N; i++) begin
-      if (valid[i] && e_vpn[i][26:18] == vpn2[26:18] &&
-          (e_lvl[i] == 2'd2 || e_vpn[i][17:9] == vpn2[17:9]) &&
-          (e_lvl[i] != 2'd0 || e_vpn[i][8:0] == vpn2[8:0])) begin
-        hit2  = 1'b1;
-        perm2 = e_perm[i];
-        ppn2  = {e_ppn[i][43:18],
-                 e_lvl[i] == 2'd2 ? vpn2[17:9] : e_ppn[i][17:9],
-                 e_lvl[i] != 2'd0 ? vpn2[8:0]  : e_ppn[i][8:0]};
-      end
-    end
+    ppn[17:0]  = low1 | (vpn[17:0]  & ~keep1);
+    ppn2[17:0] = low2 | (vpn2[17:0] & ~keep2);
   end
 
   // flush is also the reset: it clears the entries and the replacement pointer with the valid
@@ -95,9 +102,12 @@ module legend64_tlb #(
       valid <= '0;
       next  <= '0;
       for (int i = 0; i < N; i++) begin
-        e_vpn[i] <= '0; e_ppn[i] <= '0; e_lvl[i] <= '0; e_perm[i] <= '0;
+        e_vpn[i] <= '0; e_ppn[i] <= '0; e_lvl[i] <= '0; e_perm[i] <= '0; e_low[i] <= '0; e_ram[i] <= 1'b0;
       end
     end else if (fill) begin
+      for (int i = 0; i < N; i++) if (match(i, fill_vpn)) valid[i] <= 1'b0;
+      e_low[next]  <= {fill_level == 2'd2 ? 9'h000 : 9'h1ff, fill_level != 2'd0 ? 9'h000 : 9'h1ff};
+      e_ram[next]  <= fill_ppn[43:18] == RAM_PPN_HI;
       valid[next]  <= 1'b1;
       e_vpn[next]  <= fill_vpn;
       e_ppn[next]  <= fill_ppn;
@@ -153,6 +163,7 @@ module legend64 #(
     output logic [5:0]  dmem2_off,
     output logic [63:0] dmem2_wdata,
     output logic [7:0]  dmem2_be,
+    output logic        dmem2_ram,   // with dmem2_req: the first access is in main memory (0x8000_0000, 1 GiB)
     input  logic        dmem2_gnt,
     input  logic [63:0] dmem2_rdata,
 
@@ -529,6 +540,11 @@ module legend64 #(
   assign d_perm_ok  = d_u_ok && (d_is_store ? (dtlb_perm[1] && dtlb_perm[4])
                                             : (dtlb_perm[0] || (mstatus_mxr && dtlb_perm[2])));
   assign d_paddr    = d_xlate ? {8'b0, dtlb_ppn, ea[11:0]} : ea;
+  // For the linked access: the first access is in main memory. Known without the address
+  // itself -- from the TLB entry, or untranslated from the base register (a linked pair's offset
+  // does not carry into the page number) -- so the grant of the second does not wait for it.
+  logic dtlb_ram;
+  assign dmem2_ram  = d_xlate ? dtlb_ram : rs1v[63:30] == 34'h2;
 
   // The data TLB is looked up with the page of the base register, while the adder runs. That is
   // the page of the address unless the offset carries into it (d_cross: the carry out of the low
@@ -547,7 +563,7 @@ module legend64 #(
   logic [4:0]  b_tlb_perm;
   logic [26:0] b_vpn;
   legend64_tlb #(.N(TLB_ENTRIES)) u_dtlb (
-      .clk, .flush(tlb_flush), .vpn(d_vpn), .hit(dtlb_hit), .ppn(dtlb_ppn), .perm(dtlb_perm),
+      .clk, .flush(tlb_flush), .vpn(d_vpn), .hit(dtlb_hit), .ppn(dtlb_ppn), .perm(dtlb_perm), .ram(dtlb_ram),
       .vpn2(b_vpn), .hit2(b_tlb_hit), .ppn2(b_tlb_ppn), .perm2(b_tlb_perm),
       .fill(ptw_fill_d), .fill_vpn(ptw_vpn), .fill_ppn(ptw_fill_ppn), .fill_level(ptw_level), .fill_perm(ptw_fill_perm)
   );
@@ -1359,7 +1375,7 @@ module legend64 #(
   assign fetch_pa    = {fp_ppage, issue_va[11:2], DUAL_ISSUE && issue_va[1], 1'b0};
 
   legend64_tlb #(.N(TLB_ENTRIES)) u_itlb (
-      .clk, .flush(tlb_flush), .vpn(fetch_vpn), .hit(itlb_hit), .ppn(itlb_ppn), .perm(itlb_perm),
+      .clk, .flush(tlb_flush), .vpn(fetch_vpn), .hit(itlb_hit), .ppn(itlb_ppn), .perm(itlb_perm), .ram(),
       .vpn2(27'b0), .hit2(), .ppn2(), .perm2(),
       .fill(ptw_fill_i), .fill_vpn(ptw_vpn), .fill_ppn(ptw_fill_ppn), .fill_level(ptw_level), .fill_perm(ptw_fill_perm)
   );
