@@ -1,0 +1,56 @@
+{
+    "version": 1,
+    "litex": {
+        "git_revision": "6438a25a0",
+        "repositories": {
+            "litedram": "01175b5",
+            "litex": "6438a25a0",
+            "migen": "e19524c"
+        }
+    },
+    "command": {
+        "python": "/home/jonathan/riscv/tools/litex/venv/bin/python3",
+        "argv": [
+            "/home/jonathan/riscv/third_party/litedram/litedram/gen.py",
+            "vc707_75.yml",
+            "--output-dir",
+            "build75",
+            "--no-compile-software",
+            "--csr-csv",
+            "build75/csr.csv",
+            "--csr-json",
+            "build75/csr.json"
+        ],
+        "cwd": "/home/jonathan/riscv/fpga/litedram"
+    },
+    "platform": {
+        "name": "platform",
+        "device": "",
+        "toolchain": "XilinxVivadoToolchain"
+    },
+    "soc": {
+        "build_name": "litedram_core",
+        "sys_clk_freq": 75000000,
+        "cpu_type": null,
+        "cpu_variant": null
+    },
+    "files": {
+        "output_dir": "/home/jonathan/riscv/fpga/litedram/build75",
+        "gateware_dir": "/home/jonathan/riscv/fpga/litedram/build75/gateware",
+        "software_dir": "/home/jonathan/riscv/fpga/litedram/build75/software",
+        "csr_csv": "/home/jonathan/riscv/fpga/litedram/build75/csr.csv",
+        "csr_json": "/home/jonathan/riscv/fpga/litedram/build75/csr.json",
+        "csr_svd": null,
+        "build_log": "/home/jonathan/riscv/fpga/litedram/build75/litex.log",
+        "bitstream": "/home/jonathan/riscv/fpga/litedram/build75/gateware/litedram_core.bit",
+        "bios": null,
+        "analyzer_csv": null
+    },
+    "build": {
+        "run": false,
+        "status": "succeeded",
+        "started": "2026-11-25T10:34:14",
+        "finished": "2026-11-25T10:34:15",
+        "duration_s": 0.7
+    }
+}

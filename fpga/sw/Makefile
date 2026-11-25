@@ -2,17 +2,19 @@
 # Boot monitor image for the VC707 build: build/fpga/boot.hex (64-bit words for $readmemh).
 ROOT := $(abspath ../..)
 P    := $(ROOT)/tools/root/usr/bin/riscv64-unknown-elf-
-OUT  := $(ROOT)/build/fpga
+OUT  ?= $(ROOT)/build/fpga
 # The DDR3 initialisation and levelling for LiteDRAM builds is LiteX's own liblitedram, compiled
 # from the LiteX submodule against the headers generated with the core (fpga/litedram).
+# (LD: the generated core's directory, for a core generated for another clock, with OUT set to match)
+LD     ?= $(ROOT)/fpga/litedram/build
 LXSW   := $(ROOT)/third_party/litex/litex/soc/software
 GCCINC := $(shell $(P)gcc -print-file-name=include)
 DDR_CFLAGS := -march=rv64gc -mabi=lp64d -mcmodel=medany -Os -ffreestanding -fno-builtin -nostdinc -isystem $(GCCINC) \
-	-ffunction-sections -fdata-sections -Iddr/shim -I$(ROOT)/fpga/litedram/build/software/include -I$(LXSW)/include \
+	-ffunction-sections -fdata-sections -Iddr/shim -I$(LD)/software/include -I$(LXSW)/include \
 	-Iddr/cpu -I$(LXSW) -DCONFIG_CPU_NOP='"nop"' -DCSR_BASE=0x40000000L \
 	-DMAIN_RAM_BASE=0x80000000UL -DMAIN_RAM_BASE_VA=0x80000000UL -DMAIN_RAM_SIZE=0x40000000UL
 DDR_OBJS := $(OUT)/ddr/sdram.o $(OUT)/ddr/accessors.o $(OUT)/ddr/glue.o
-$(OUT)/ddr/sdram.o: $(LXSW)/liblitedram/sdram.c $(ROOT)/fpga/litedram/build/software/include/generated/sdram_phy.h
+$(OUT)/ddr/sdram.o: $(LXSW)/liblitedram/sdram.c $(LD)/software/include/generated/sdram_phy.h
 	@mkdir -p $(OUT)/ddr
 	$(P)gcc $(DDR_CFLAGS) -c $< -o $@
 $(OUT)/ddr/accessors.o: $(LXSW)/liblitedram/accessors.c
