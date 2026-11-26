@@ -269,6 +269,13 @@ module legend64 #(
                mstatus_sum, mstatus_mxr, mstatus_tvm, mstatus_tw, mstatus_tsr;
   logic [1:0]  mstatus_mpp, mstatus_fs;
   logic [63:0] mtvec, mscratch, mepc, mcause, mtval, mcycle, minstret;
+  // The count of instructions is kept a cycle behind: what the last cycle retired (inst_d: -1 for
+  // one dropped in M, to 2) waits in three flip-flops and is added in the next, so that "done" and
+  // "the second goes", which come last in the cycle, do not start a 64-bit carry chain. minstret
+  // is the count as software and the testbenches read it.
+  logic [63:0]       minstret_r;
+  logic signed [2:0] inst_d;
+  assign minstret = minstret_r + {{61{inst_d[2]}}, inst_d};
   logic [63:0] stvec, sscratch, sepc, scause, stval;
   logic [15:0] medeleg;
   logic        mideleg_s, mideleg_t, mideleg_e;        // bits 1, 5, 9
@@ -1487,7 +1494,7 @@ module legend64 #(
       medeleg <= '0; mideleg_s <= 1'b0; mideleg_t <= 1'b0; mideleg_e <= 1'b0;
       mie_ssie <= 1'b0; mie_msie <= 1'b0; mie_stie <= 1'b0; mie_mtie <= 1'b0; mie_seie <= 1'b0; mie_meie <= 1'b0;
       mip_ssip <= 1'b0; mip_stip <= 1'b0; mip_seip <= 1'b0;
-      mcycle <= '0; minstret <= '0;
+      mcycle <= '0; minstret_r <= '0; inst_d <= '0;
       mcounteren <= '0; scounteren <= '0; satp_sv39 <= 1'b0; satp_ppn <= '0;
       fflags <= '0; frm <= '0;
       resv_valid <= 1'b0;
@@ -1712,9 +1719,10 @@ module legend64 #(
 
       // ---- architectural updates at the commit point
       mcycle <= mcycle + 64'd1;
-      if (m_done && m2_kill) minstret <= minstret - 64'd1;   // counted in X, dropped in M; X is held
+      minstret_r <= minstret;
+      inst_d     <= (m_done && m2_kill) ? -3'sd1    // counted in X, dropped in M; X is held
+                  : !x_done ? 3'sd0 : b_go ? 3'sd2 : 3'sd1;
       if (x_done) begin
-        minstret <= minstret + (b_go ? 64'd2 : 64'd1);
         if (is_lr) begin resv_valid <= 1'b1; resv_addr <= ea; end
         if (is_sc) resv_valid <= 1'b0;
         if (op_loadfp) mstatus_fs <= 2'b11;
@@ -1800,7 +1808,7 @@ module legend64 #(
               mip_seip <= f3[1:0] == 2'b01 ? csr_src[9] : f3[1:0] == 2'b10 ? mip_seip | csr_src[9] : mip_seip & ~csr_src[9];
             end
             12'hb00: mcycle <= csr_wdata;
-            12'hb02: minstret <= csr_wdata;
+            12'hb02: begin minstret_r <= csr_wdata; inst_d <= '0; end
             default: ;
           endcase
         end
