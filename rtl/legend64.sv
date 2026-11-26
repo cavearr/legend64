@@ -211,7 +211,7 @@ module legend64 #(
   logic [63:0] buf_pc;               // address of the first parcel in (or next to enter) the buffer
 
   logic        ir_valid, ir_c;
-  logic [1:0]  ir_flt;               // 1: page fault on the first parcel, 2: on the second
+  logic [1:0]  ir_flt;               // 1: page fault on the first parcel, 2: on the second, 3: a compressed parcel that is no instruction
   logic [31:0] ir, ir_raw;
   logic [63:0] ir_pc, ir_pnpc;
   // the skid: one instruction waiting behind the one in X
@@ -749,9 +749,9 @@ module legend64 #(
     trap_tval = '0;
     if (irq_take) begin
       trap_cause = {1'b1, 59'b0, irq_code};
-    end else if (ir_flt != 2'd0) begin
+    end else if (ir_flt == 2'd1 || ir_flt == 2'd2) begin
       trap_cause = 64'd12; trap_tval = ir_flt == 2'd2 ? ir_pc + 64'd2 : ir_pc;
-    end else if (!legal) begin
+    end else if (!legal || ir_flt == 2'd3) begin
       trap_cause = 64'd2;  trap_tval = {32'b0, ir_raw};
     end else if (is_ecall) begin
       trap_cause = priv == PRV_M ? 64'd11 : priv == PRV_S ? 64'd9 : 64'd8;
@@ -1233,7 +1233,7 @@ module legend64 #(
   assign e2_ctr   = e_len == 2'd2 ? bht[pc_p4[BHT_BITS:1]] : bht[pc_p2[BHT_BITS:1]];
   assign e2_take  = e_take && e_flt == 2'd0 && !e_redir && e2_have && !e2_fault && !e2_jump && !(e2_br && e2_ctr[1]);
   assign d_sh     = !e_take ? 3'd0 : e2_take ? e2_need[2:0] : {1'b0, e_len};
-  assign e_b = '{ir: e2_c ? (e2_rvc_ill ? 32'h0 : e2_rvc_x) : w2, raw: e2_c ? {16'h0, w2[15:0]} : w2, c: e2_c, flt: 2'd0,
+  assign e_b = '{ir: e2_c ? e2_rvc_x : w2, raw: e2_c ? {16'h0, w2[15:0]} : w2, c: e2_c, flt: (e2_c && e2_rvc_ill) ? 2'd3 : 2'd0,
                  pc: e_len == 2'd2 ? pc_p4 : pc_p2,
                  pnpc: e2_need == 4'd2 ? pc_p4 : e2_need == 4'd3 ? pc_p6 : pc_p8, ptk: 1'b0};
   end endgenerate
@@ -1251,7 +1251,13 @@ module legend64 #(
   // from registers and the window only: an instruction taken while X keeps its own goes to the
   // skid, and one taken in the cycle of a redirect from X is dropped there
   assign e_take = e_have && !s_valid;
-  assign e_insn = e_c ? (e_rvc_ill ? 32'h0 : e_rvc_x) : win_data[31:0];
+  // A compressed parcel with no expansion is not turned into zeros here: that put the whole of
+  // "is it illegal" between the cache and the instruction registers. It travels as fault code 3
+  // beside the instruction, and X takes the illegal-instruction trap on the code, as it takes a
+  // fetch fault -- nothing in X acts on an instruction whose code is not zero.
+  logic [1:0] e_fltq;
+  assign e_insn = e_c ? e_rvc_x : win_data[31:0];
+  assign e_fltq = (e_flt == 2'd0 && e_c && e_rvc_ill) ? 2'd3 : e_flt;
   assign e_raw  = e_c ? {16'h0, win_data[15:0]} : win_data[31:0];
 
   // What the prediction needs is decoded from the parcels as fetched, beside the expansion of a
@@ -1279,13 +1285,15 @@ module legend64 #(
   // the same facts from the expanded instruction: the two must agree
   logic        k_jal, k_jalr, k_br, k_lrd, k_lrs1;
   logic [63:0] k_imm_j, k_imm_b;
-  assign k_jal   = e_insn[6:0] == 7'b1101111;
-  assign k_jalr  = e_insn[6:0] == 7'b1100111;
-  assign k_br    = e_insn[6:0] == 7'b1100011;
-  assign k_lrd   = e_insn[11:7] == 5'd1 || e_insn[11:7] == 5'd5;
-  assign k_lrs1  = e_insn[19:15] == 5'd1 || e_insn[19:15] == 5'd5;
-  assign k_imm_j = {{43{e_insn[31]}}, e_insn[31], e_insn[19:12], e_insn[20], e_insn[30:21], 1'b0};
-  assign k_imm_b = {{51{e_insn[31]}}, e_insn[31], e_insn[7], e_insn[30:25], e_insn[11:8], 1'b0};
+  logic [31:0] e_insn_z;   // as the check below has always seen it
+  assign e_insn_z = (e_c && e_rvc_ill) ? 32'h0 : e_insn;
+  assign k_jal   = e_insn_z[6:0] == 7'b1101111;
+  assign k_jalr  = e_insn_z[6:0] == 7'b1100111;
+  assign k_br    = e_insn_z[6:0] == 7'b1100011;
+  assign k_lrd   = e_insn_z[11:7] == 5'd1 || e_insn_z[11:7] == 5'd5;
+  assign k_lrs1  = e_insn_z[19:15] == 5'd1 || e_insn_z[19:15] == 5'd5;
+  assign k_imm_j = {{43{e_insn_z[31]}}, e_insn_z[31], e_insn_z[19:12], e_insn_z[20], e_insn_z[30:21], 1'b0};
+  assign k_imm_b = {{51{e_insn_z[31]}}, e_insn_z[31], e_insn_z[7], e_insn_z[30:25], e_insn_z[11:8], 1'b0};
   always @(posedge clk) if (rst_n && e_have) begin
     if (k_jal != e_jal || k_jalr != e_jalr || k_br != e_br ||
         ((k_jal || k_jalr) && k_lrd) != e_call || (k_jalr && k_lrs1 && !k_lrd) != e_ret ||
@@ -1303,7 +1311,7 @@ module legend64 #(
   // redirects to where the fetch was going anyway
   assign d_redirect = e_take && e_flt == 2'd0 && (e_jal || (e_br && e_ctr[1]) || e_ret);
   assign e_redir    = e_jal || (e_br && e_ctr[1]) || e_ret;
-  assign e_a = '{ir: e_insn, raw: e_raw, c: e_c, flt: e_flt, pc: buf_pc, pnpc: e_pnpc, ptk: e_flt == 2'd0 && e_br && e_ctr[1]};
+  assign e_a = '{ir: e_insn, raw: e_raw, c: e_c, flt: e_fltq, pc: buf_pc, pnpc: e_pnpc, ptk: e_flt == 2'd0 && e_br && e_ctr[1]};
 
   // dual issue: the queue [ir, jr, s, t] loses the 0, 1 or 2 instructions X completes from its
   // head and gains what D took (D takes only when no more than two are held, so there is room)
@@ -1561,12 +1569,12 @@ module legend64 #(
           ir_pc <= s_pc; ir_pnpc <= s_pnpc;
         end else begin
           ir_valid <= e_take;
-          ir <= e_insn; ir_raw <= e_raw; ir_c <= e_c; ir_flt <= e_flt;
+          ir <= e_insn; ir_raw <= e_raw; ir_c <= e_c; ir_flt <= e_fltq;
           ir_pc <= buf_pc; ir_pnpc <= e_pnpc;
         end
       end else if (e_take) begin
         s_valid <= 1'b1;
-        s_ir <= e_insn; s_raw <= e_raw; s_c <= e_c; s_flt <= e_flt;
+        s_ir <= e_insn; s_raw <= e_raw; s_c <= e_c; s_flt <= e_fltq;
         s_pc <= buf_pc; s_pnpc <= e_pnpc;
       end
 

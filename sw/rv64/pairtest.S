@@ -20,6 +20,7 @@
 #   7 a load and its use side by side; a value and the store of it
 #   8 both of a pair write the same register
 #   9 multiplies in pairs
+#  12 compressed parcels that are no instruction, first and second of a pair
 #  10 (FULL) misaligned access as the second of a pair
 #  11 (FULL) timer interrupts at every distance into a loop of pairs
 #define CLINT_CMP  0x02004000
@@ -602,6 +603,33 @@ fail7:  j    fail
         chk_val a4, 63
         chk_val a5, 126
         chk_val a7, 15885
+
+        # ------------------------------------------------ 12: compressed parcels that are no instruction
+        # Each expands, if it were expanded, to something with an effect: a write of s1 (c.addi4spn
+        # and c.lui with nothing to add), a load (c.lwsp to x0), a jump to zero (c.jr x0). None may
+        # have it: illegal instruction, value the parcel. As the first of a pair and as the second.
+        li   gp, 12
+.macro bad_parcel code, lead
+        li   s1, 0x5a5a
+        li   a1, 0
+        expect_trap 122f
+        la   t3, 121f
+        li   t2, \code
+        .balign 8
+        .if \lead
+        addi a1, a1, 1
+        .endif
+121:    .2byte \code
+        addi a1, a1, 100
+        .balign 4
+122:    chk_trap 2
+        chk_val s1, 0x5a5a
+        chk_val a1, \lead
+.endm
+        .irp code, 0x0004, 0x6481, 0x4002, 0x8002, 0x0000
+        bad_parcel \code, 0
+        bad_parcel \code, 1
+        .endr
 
 #ifdef FULL
         # ------------------------------------------------ 10: misaligned, second of a pair
