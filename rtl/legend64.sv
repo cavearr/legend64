@@ -67,18 +67,24 @@ module legend64_tlb #(
   // superpage takes from the virtual page number is a mask kept with the entry (e_low).
   logic [N-1:0]  m1, m2, e_ram;
   logic [17:0]   e_low [N];       // bits of the ppn that come from the entry (the rest from the vpn)
-  function automatic logic match(input int i, input logic [26:0] v);
-    return valid[i] && e_vpn[i][26:18] == v[26:18] &&
-           (e_lvl[i] == 2'd2 || e_vpn[i][17:9] == v[17:9]) &&
-           (e_lvl[i] != 2'd0 || e_vpn[i][8:0] == v[8:0]);
+  // The entry is handed to the function (its valid bit, page number and level), not its index: a
+  // function that reads the module's arrays at an index it is given is built by Vivado 2020.2 as if
+  // the index were always 0 (2020.1 builds it as written, and so does every simulator). Every lookup
+  // then compared entry 0 only, entries 1..N-1 were removed as unread, and the replacement pointer
+  // still went round: one fill in N was kept. Nothing was wrong but the speed -- under 4 KiB pages a
+  // page walk, or N of them, for nearly every access (Linux user space seven times slower).
+  function automatic logic match(input logic ev, input logic [26:0] ep, input logic [1:0] el, input logic [26:0] v);
+    return ev && ep[26:18] == v[26:18] &&
+           (el == 2'd2 || ep[17:9] == v[17:9]) &&
+           (el != 2'd0 || ep[8:0] == v[8:0]);
   endfunction
   always_comb begin
     logic [17:0] low1, low2, keep1, keep2;
     hit = 1'b0; ppn = '0; perm = '0; ram = 1'b0; low1 = '0; keep1 = '0;
     hit2 = 1'b0; ppn2 = '0; perm2 = '0; low2 = '0; keep2 = '0;
     for (int i = 0; i < N; i++) begin
-      m1[i] = match(i, vpn);
-      m2[i] = match(i, vpn2);
+      m1[i] = match(valid[i], e_vpn[i], e_lvl[i], vpn);
+      m2[i] = match(valid[i], e_vpn[i], e_lvl[i], vpn2);
       hit   |= m1[i];
       perm  |= m1[i] ? e_perm[i] : '0;
       ram   |= m1[i] & e_ram[i];
@@ -105,7 +111,7 @@ module legend64_tlb #(
         e_vpn[i] <= '0; e_ppn[i] <= '0; e_lvl[i] <= '0; e_perm[i] <= '0; e_low[i] <= '0; e_ram[i] <= 1'b0;
       end
     end else if (fill) begin
-      for (int i = 0; i < N; i++) if (match(i, fill_vpn)) valid[i] <= 1'b0;
+      for (int i = 0; i < N; i++) if (match(valid[i], e_vpn[i], e_lvl[i], fill_vpn)) valid[i] <= 1'b0;
       e_low[next]  <= {fill_level == 2'd2 ? 9'h000 : 9'h1ff, fill_level != 2'd0 ? 9'h000 : 9'h1ff};
       e_ram[next]  <= fill_ppn[43:18] == RAM_PPN_HI;
       valid[next]  <= 1'b1;
@@ -589,7 +595,14 @@ module legend64 #(
   // multiplier. A multiply then takes three cycles in X instead of two.
   logic signed [64:0] mul_a, mul_b;
   // (captured where the multiply starts, in the X state machine below)
-  assign mul_full = MUL_INREG ? mul_a * mul_b : $signed({mul_sa, rs1v}) * $signed({mul_sb, rs2v});
+  // Each product is an assignment of its own to a 130-bit signed variable, the form the two-cycle
+  // multiplier always had. (The slow Linux boot once suspected of this multiplier was the TLB as
+  // Vivado 2020.2 built it: see match() in legend64_tlb. The netlist of this multiplier, operand
+  // registers inside the DSP blocks, gives the simulated results for random operands of every kind.)
+  logic signed [129:0] mul_dir, mul_reg;
+  assign mul_dir  = $signed({mul_sa, rs1v}) * $signed({mul_sb, rs2v});
+  assign mul_reg  = mul_a * mul_b;
+  assign mul_full = MUL_INREG ? mul_reg : mul_dir;
 
   logic [63:0] div_rem, div_quo, div_den, div_a, div_b, div_result;
   logic [6:0]  div_cnt;
