@@ -115,7 +115,10 @@ module legend64_soc #(
   );
 
   // ------------------------------------------------------------------ address decode
-  logic i_boot, i_ddr, d_boot, d_ddr, d_mmio;
+  logic        bw_v;
+  logic i_boot, i_ddr, d_boot, d_ddr, d_mmio, d_ok;
+  logic        b_v, b_we, b_done, mmio_gnt;   // the device bus (below); declared here, ahead of every use
+  assign d_ok = mmio_gnt && !bw_v;
   assign i_boot = imem_addr[63:16] == 48'h1;
   assign i_ddr  = imem_addr[63:30] == 34'h2;
   assign d_boot = dmem_addr[63:16] == 48'h1;
@@ -140,11 +143,24 @@ module legend64_soc #(
     bi_off  <= imem_addr[2:1];
     bi_addr <= imem_addr[15:3];
   end
+  // A write to the boot memory is made in the cycle after it is granted, from registers: the store
+  // data and "is it the boot memory" come late in the cycle and the memory is far from the core,
+  // and those were the longest paths of the system. The data port takes nothing in that one cycle
+  // (d_ok), so no read can meet the write. Only the monitor writes here.
+  logic [12:0] bw_addr;
+  logic [63:0] bw_d;
+  logic [7:0]  bw_be;
+  always_ff @(posedge clk) begin
+    bw_v    <= core_rst_n && dmem_req && dmem_gnt && dmem_we && d_boot;
+    bw_addr <= dmem_addr[15:3];
+    bw_d    <= dmem_wdata;
+    bw_be   <= dmem_be;
+  end
   legend_tdp_be #(.AW(13), .NB(8), .INIT_FILE(BOOT_HEX)) u_boot (
       .clk,
       .a_addr(bi_addr), .a_q(boot_iq),
-      .b_addr(dmem_addr[15:3]), .b_we((dmem_req && dmem_we && d_boot) ? dmem_be : 8'h00),
-      .b_d(dmem_wdata), .b_q(boot_dq)
+      .b_addr(bw_v ? bw_addr : dmem_addr[15:3]), .b_we(bw_v ? bw_be : 8'h00),
+      .b_d(bw_d), .b_q(boot_dq)
   );
 
   // ------------------------------------------------------------------ DDR cache
@@ -160,9 +176,9 @@ module legend64_soc #(
   legend_cache #(.LINES_LOG2(CACHE_LINES_LOG2), .MEM_SYNC(MEM_SYNC), .I_WIDE(DUAL_ISSUE), .D_LINK(DUAL_ISSUE && LINKED_MEM)) u_cache (
       .clk, .rst(!core_rst_n),
       .i_req(i_req && i_ddr), .i_addr(imem_addr[29:0]), .i_gnt(c_i_gnt), .i_rvalid(c_i_rvalid), .i_rdata(c_i_rdata),
-      .d_req(dmem_req && d_ddr && mmio_gnt), .d_we(dmem_we), .d_addr(dmem_addr[29:0]), .d_wdata(dmem_wdata), .d_be(dmem_be),
+      .d_req(dmem_req && d_ddr && d_ok), .d_we(dmem_we), .d_addr(dmem_addr[29:0]), .d_wdata(dmem_wdata), .d_be(dmem_be),
       .d_gnt(c_d_gnt), .d_rvalid(c_d_rvalid), .d_rdata(c_d_rdata),
-      .d2_req(dmem2_req && dmem2_ram && mmio_gnt), .d2_we(dmem2_we), .d2_off(dmem2_off), .d2_wdata(dmem2_wdata), .d2_be(dmem2_be),
+      .d2_req(dmem2_req && dmem2_ram && d_ok), .d2_we(dmem2_we), .d2_off(dmem2_off), .d2_wdata(dmem2_wdata), .d2_be(dmem2_be),
       .d2_rdata(dmem2_rdata),
       .e_req, .e_we, .e_addr, .e_wdata, .e_be, .e_gnt, .e_rvalid, .e_rdata,
       .mem_req, .mem_we, .mem_addr, .mem_wdata, .mem_ack, .mem_rdata,
@@ -185,7 +201,6 @@ module legend64_soc #(
   // in that cycle. The memory controller's registers and the flash hold the request in the
   // bridge until they have finished (b_done); everything else finishes in its one cycle. The
   // bridge takes the next request in the cycle the one it holds finishes.
-  logic        b_v, b_we, b_done, mmio_gnt;
   logic [31:0] b_addr;
   logic [63:0] b_wdata;
   logic [7:0]  b_be;
@@ -319,7 +334,7 @@ module legend64_soc #(
   // TLB), and the grant is what says the instruction is done -- with the region decode between
   // them it was the longest path of the system. The cost is that an access to the boot memory or
   // a device waits for the cache's slot and one to the cache for a device access in flight: rare.
-  assign dmem_gnt    = c_d_gnt && mmio_gnt;
+  assign dmem_gnt    = c_d_gnt && d_ok;
   // only the cache takes a linked second access; the boot memory and the devices take the first alone
   assign dmem2_gnt   = DUAL_ISSUE && LINKED_MEM && dmem2_ram && dmem_gnt;
   assign dmem_rvalid = boot_d_rv || mmio_rv || c_d_rvalid;

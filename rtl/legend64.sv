@@ -588,9 +588,7 @@ module legend64 #(
   // registers in the next cycle, so the register read and the bypass are not in front of the
   // multiplier. A multiply then takes three cycles in X instead of two.
   logic signed [64:0] mul_a, mul_b;
-  always_ff @(posedge clk) if (x_first && !x_trap && is_mul) begin
-    mul_a <= {mul_sa, rs1v}; mul_b <= {mul_sb, rs2v};
-  end
+  // (captured where the multiply starts, in the X state machine below)
   assign mul_full = MUL_INREG ? mul_a * mul_b : $signed({mul_sa, rs1v}) * $signed({mul_sb, rs2v});
 
   logic [63:0] div_rem, div_quo, div_den, div_a, div_b, div_result;
@@ -1711,6 +1709,8 @@ module legend64 #(
         X_IDLE: if (x_first && !x_trap) begin
           if (is_mul) begin
             x_state <= MUL_INREG ? X_MULA : X_MUL;      // the product is registered below
+            mul_a   <= {mul_sa, rs1v};
+            mul_b   <= {mul_sb, rs2v};
           end else if (is_div) begin
             x_state   <= X_DIV;
             div_cnt   <= 7'd64;
