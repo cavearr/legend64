@@ -119,6 +119,7 @@ module legend64_tlb #(
 endmodule
 
 module legend64 #(
+    parameter bit          MUL_INREG = 1'b1,   // multiplier operands registered: a multiply takes one more cycle
     parameter logic [63:0] RESET_PC = 64'h0000_0000_8000_0000,
     parameter int unsigned BHT_BITS = 9,
     parameter int          TLB_ENTRIES = 8,     // each of the two TLBs; a power of two
@@ -228,7 +229,7 @@ module legend64 #(
   logic [31:0] jr, jr_raw, t_ir, t_raw;
   logic [63:0] jr_pc, jr_pnpc, t_pc, t_pnpc;
 
-  typedef enum logic [2:0] {X_IDLE, X_MUL, X_DIV, X_AMO_WAIT, X_AMO_ST} xstate_e;
+  typedef enum logic [2:0] {X_IDLE, X_MUL, X_DIV, X_AMO_WAIT, X_AMO_ST, X_MULA} xstate_e;
   xstate_e x_state;
 
   logic        m_valid, m_wen, m_fwen, m_load, m_box;
@@ -583,7 +584,14 @@ module legend64 #(
   logic signed [129:0] mul_full;
   assign mul_sa = rs1v[63] && (f3[1:0] == 2'b01 || f3[1:0] == 2'b10);
   assign mul_sb = rs2v[63] && f3[1:0] == 2'b01;
-  assign mul_full = $signed({mul_sa, rs1v}) * $signed({mul_sb, rs2v});
+  // MUL_INREG: the operands are registered first (X_MULA) and the product is formed from the
+  // registers in the next cycle, so the register read and the bypass are not in front of the
+  // multiplier. A multiply then takes three cycles in X instead of two.
+  logic signed [64:0] mul_a, mul_b;
+  always_ff @(posedge clk) if (x_first && !x_trap && is_mul) begin
+    mul_a <= {mul_sa, rs1v}; mul_b <= {mul_sb, rs2v};
+  end
+  assign mul_full = MUL_INREG ? mul_a * mul_b : $signed({mul_sa, rs1v}) * $signed({mul_sb, rs2v});
 
   logic [63:0] div_rem, div_quo, div_den, div_a, div_b, div_result;
   logic [6:0]  div_cnt;
@@ -1462,7 +1470,7 @@ module legend64 #(
   // the register could not be part of it.
   always_ff @(posedge clk) begin
     if (!rst_n) mul_p <= '0;
-    else if (x_first && !x_trap && is_mul) mul_p <= mul_full[127:0];
+    else if (MUL_INREG ? x_state == X_MULA : (x_first && !x_trap && is_mul)) mul_p <= mul_full[127:0];
   end
 
   // ------------------------------------------------------------------ sequential: pipeline and CSRs
@@ -1682,7 +1690,7 @@ module legend64 #(
       unique case (x_state)
         X_IDLE: if (x_first && !x_trap) begin
           if (is_mul) begin
-            x_state <= X_MUL;      // the product is registered below
+            x_state <= MUL_INREG ? X_MULA : X_MUL;      // the product is registered below
           end else if (is_div) begin
             x_state   <= X_DIV;
             div_cnt   <= 7'd64;
@@ -1696,6 +1704,7 @@ module legend64 #(
             amo_paddr <= d_paddr;
           end
         end
+        X_MULA: x_state <= X_MUL;
         X_MUL: if (x_done) x_state <= X_IDLE;
         X_DIV: begin
           if (div_cnt == 0) begin
