@@ -760,6 +760,9 @@ module legend64 #(
   assign exc_dpf   = x_ok && x_mem_use && !ea_misaligned && d_xlate && d_ptw_fault;
   assign x_exc  = x_first && !irq_take && (ir_flt != 2'd0 || !legal || is_ecall || is_ebreak || exc_misaligned || exc_dpf);
   assign x_trap = irq_take || x_exc;
+  logic [63:0] irq_tgt_s, irq_tgt_m;
+  assign irq_tgt_s = {stvec[63:2], 2'b00} + (stvec[0] ? {58'b0, irq_code, 2'b00} : 64'd0);
+  assign irq_tgt_m = {mtvec[63:2], 2'b00} + (mtvec[0] ? {58'b0, irq_code, 2'b00} : 64'd0);
   always_comb begin
     trap_tval = '0;
     if (irq_take) begin
@@ -779,8 +782,11 @@ module legend64 #(
     end
     // delegation: interrupts by mideleg (only S-level interrupts can be pending there), exceptions by medeleg
     trap_to_s = priv != PRV_M && (irq_take ? !irq_m_en : medeleg[trap_cause[3:0]]);
-    if (trap_to_s) trap_target = {stvec[63:2], 2'b00} + ((stvec[0] && irq_take) ? {58'b0, trap_cause[3:0], 2'b00} : 64'd0);
-    else           trap_target = {mtvec[63:2], 2'b00} + ((mtvec[0] && irq_take) ? {58'b0, trap_cause[3:0], 2'b00} : 64'd0);
+    // The target is chosen among sums made from registers alone (the vector of an interrupt comes
+    // from what is pending, not from the instruction): no adder stands after "is it a trap".
+    if (irq_take)       trap_target = (priv != PRV_M && !irq_m_en) ? irq_tgt_s : irq_tgt_m;
+    else if (trap_to_s) trap_target = {stvec[63:2], 2'b00};
+    else                trap_target = {mtvec[63:2], 2'b00};
   end
 
   // ------------------------------------------------------------------ page-table walker
@@ -819,7 +825,7 @@ module legend64 #(
   // The reservation is kept and compared as a virtual address, so that the comparison does not
   // wait for the translation. Every trap and privilege return clears it, so the mapping cannot
   // change under it; the same memory through another virtual address fails, which is allowed.
-  assign sc_ok      = resv_valid && resv_addr == ea;
+  assign sc_ok      = resv_valid && resv_addr == rs1v;   // sc and lr have no offset: the address is the register (not the sum, whose carry chain this would add to every store's path)
   assign x_rd_want  = op_load || op_loadfp || is_lr || is_amo_rmw;
   assign x_wr_want  = op_store || op_storefp || (is_sc && sc_ok);
   assign x_rd_req   = x_plain && x_rd_want;
@@ -873,7 +879,21 @@ module legend64 #(
   // includes the pause hint) is a no-op.
   assign x_refetch  = (op_miscmem && f3[0]) || is_sfence || is_csr || is_mret || is_sret;
   // a late branch (a_late) resolves in M, not here
-  assign x_redirect = x_trap || (x_done_nm && !a_late && (x_npc != ir_pnpc || x_refetch));
+  // Mispredicted, without comparing addresses where the kind of instruction settles it: a branch
+  // went the other way than predicted (its predicted address is its own target or the next
+  // instruction, made in D from the same bits); only jalr has a computed target to compare. A
+  // jal's prediction is its target, and nothing else changes the flow but the refetch cases.
+  logic x_misp, x_redir_b;
+  assign x_misp     = op_jalr ? x_npc != ir_pnpc : op_branch ? br_taken != ir_ptk : 1'b0;
+  assign x_redirect = x_trap || (x_done_nm && !a_late && (x_misp || x_refetch));
+  // for the second instruction of a pair (never behind a jalr: pair_static)
+  assign x_redir_b  = x_trap || (x_done_nm && !a_late && ((op_branch && br_taken != ir_ptk) || x_refetch));
+`ifndef SYNTHESIS
+  always @(posedge clk) if (rst_n && x_done_nm && !a_late && !x_trap && !x_refetch && (x_npc != ir_pnpc) != x_misp) begin
+    $display("REDIRECT MISMATCH pc=%h ir=%h npc=%h pnpc=%h ptk=%b", ir_pc, ir, x_npc, ir_pnpc, ir_ptk);
+    $stop;
+  end
+`endif
   // The late branch in M resolves as it leaves. Mispredicted, it takes everything younger with
   // it: the fetch is redirected to l_alt, and X has been held in this cycle (x_hold).
   // (It is the youngest instruction in M: nothing is paired behind a late branch.)
@@ -996,7 +1016,7 @@ module legend64 #(
   assign b_dep  = dep_a1 || dep_a2;
   assign b_latable = LATE_ALU && (b_opimm || b_opimm32 || b_op || b_op32 || b_branch);
   assign b_late = b_latable && (dep_a1 || dep_a2 || |b_k1 || |b_k2);
-  assign pair_static = DUAL_ISSUE && jr_valid && jr_flt == 2'd0 && b_kind && a_kind &&
+  assign pair_static = DUAL_ISSUE && jr_valid && jr_flt == 2'd0 && b_kind && a_kind && !op_jalr &&
                        !(a_mem && b_mem && !b_link) && !(op_jalr && b_mem) && !(op_branch && b_branch && !b_late) &&
                        (!b_dep || (b_latable && !op_load)) &&
                        !(a_late && (b_late || (op_branch && b_mem)));
@@ -1074,7 +1094,7 @@ module legend64 #(
   assign dmem2_be    = b_store ? b_mask << b_ea[2:0] : 8'h00;
 
   assign b_go   = pair_static && !b_hazard &&
-                  (!b_mem ? ((b_late || !b_mis) && x_done && !x_redirect)
+                  (!b_mem ? ((b_late || !b_mis) && x_done && !x_redir_b)
                    : a_mem ? (b2_req && dmem_gnt && dmem2_gnt)
                            : (b_req && dmem_gnt));
 
@@ -1732,7 +1752,7 @@ module legend64 #(
       inst_d     <= (m_done && m2_kill) ? -3'sd1    // counted in X, dropped in M; X is held
                   : !x_done ? 3'sd0 : b_go ? 3'sd2 : 3'sd1;
       if (x_done) begin
-        if (is_lr) begin resv_valid <= 1'b1; resv_addr <= ea; end
+        if (is_lr) begin resv_valid <= 1'b1; resv_addr <= rs1v; end
         if (is_sc) resv_valid <= 1'b0;
         if (op_loadfp) mstatus_fs <= 2'b11;
       end
