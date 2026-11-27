@@ -101,25 +101,30 @@ module legend64_tlb #(
     ppn2[17:0] = low2 | (vpn2[17:0] & ~keep2);
   end
 
-  // flush is also the reset: it clears the entries and the replacement pointer with the valid
-  // bits, so that no register here is ever without a defined value
+  // flush is also the reset. It clears the valid bits and the replacement pointer only: what an
+  // entry holds is read through its valid bit alone (match() is false without it, and every
+  // output is an AND with a match), so the entries' contents need no clear. Clearing them put the
+  // flush, which is decided late in the cycle, on the reset pin of every register here (1,288 of
+  // them for two TLBs of eight entries).
   always_ff @(posedge clk) begin
     if (flush) begin
       valid <= '0;
       next  <= '0;
-      for (int i = 0; i < N; i++) begin
-        e_vpn[i] <= '0; e_ppn[i] <= '0; e_lvl[i] <= '0; e_perm[i] <= '0; e_low[i] <= '0; e_ram[i] <= 1'b0;
-      end
     end else if (fill) begin
       for (int i = 0; i < N; i++) if (match(valid[i], e_vpn[i], e_lvl[i], fill_vpn)) valid[i] <= 1'b0;
+      valid[next]  <= 1'b1;
+      next         <= next + 1'b1;
+    end
+  end
+  // (a fill in the cycle of a flush is dropped, as before: its entry would be invalid anyway)
+  always_ff @(posedge clk) begin
+    if (fill && !flush) begin
       e_low[next]  <= {fill_level == 2'd2 ? 9'h000 : 9'h1ff, fill_level != 2'd0 ? 9'h000 : 9'h1ff};
       e_ram[next]  <= fill_ppn[43:18] == RAM_PPN_HI;
-      valid[next]  <= 1'b1;
       e_vpn[next]  <= fill_vpn;
       e_ppn[next]  <= fill_ppn;
       e_lvl[next]  <= fill_level;
       e_perm[next] <= fill_perm;
-      next         <= next + 1'b1;
     end
   end
 endmodule
@@ -915,7 +920,19 @@ module legend64 #(
   assign late_out = alu_fn(l_ir, l_a, l_b);
   assign l_taken  = br_fn(l_ir[14:12], l_a, l_b);
   assign l_mis    = m_done && m_lbr && (l_taken != l_ptk);
-  assign tlb_flush  = !rst_n || (x_done_nm && (is_sfence || (is_csr && csr_write && csr_addr == 12'h180)));
+  // sfence.vma or a write to satp completes. Both are system instructions: single-cycle, no
+  // memory access, not floating point, so for them x_done_nm is x_go in the idle state with the
+  // FPU idle. Written out so, the flush does not wait for the FPU's done (which comes late from
+  // its operand registers) through x_done_nm.
+  logic x_flush_insn;
+  assign x_flush_insn = is_sfence || (is_csr && csr_write && csr_addr == 12'h180);
+  assign tlb_flush  = !rst_n || (x_go && x_state == X_IDLE && !fpu_busy && x_flush_insn);
+`ifndef SYNTHESIS
+  always @(posedge clk) if (rst_n && tlb_flush != (x_done_nm && x_flush_insn)) begin
+    $display("TLB FLUSH MISMATCH pc=%h ir=%h", ir_pc, ir);
+    $stop;
+  end
+`endif
 
   // ------------------------------------------------------------------ X: the second instruction of a pair
   // (dual issue) B, in jr, completes in the same cycle as A when the two are independent and B
