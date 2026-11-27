@@ -1633,16 +1633,16 @@ module legend64 #(
         if (s_valid) begin
           ir_valid <= 1'b1; s_valid <= 1'b0;
           ir <= s_ir; ir_raw <= s_raw; ir_c <= s_c; ir_flt <= s_flt;
-          ir_pc <= s_pc; ir_pnpc <= s_pnpc;
+          ir_pc <= s_pc; ir_pnpc <= s_pnpc; ir_ptk <= s_ptk;
         end else begin
           ir_valid <= e_take;
           ir <= e_insn; ir_raw <= e_raw; ir_c <= e_c; ir_flt <= e_fltq;
-          ir_pc <= buf_pc; ir_pnpc <= e_pnpc;
+          ir_pc <= buf_pc; ir_pnpc <= e_pnpc; ir_ptk <= e_a.ptk;
         end
       end else if (e_take) begin
         s_valid <= 1'b1;
         s_ir <= e_insn; s_raw <= e_raw; s_c <= e_c; s_flt <= e_fltq;
-        s_pc <= buf_pc; s_pnpc <= e_pnpc;
+        s_pc <= buf_pc; s_pnpc <= e_pnpc; s_ptk <= e_a.ptk;
       end
 
       // ---- page-table walker
