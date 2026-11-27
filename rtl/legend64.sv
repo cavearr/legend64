@@ -900,7 +900,11 @@ module legend64 #(
   // for the second instruction of a pair (never behind a jalr: pair_static)
   assign x_redir_b  = x_trap || (x_done_nm && !a_late && ((op_branch && br_taken != ir_ptk) || x_refetch));
 `ifndef SYNTHESIS
-  always @(posedge clk) if (rst_n && x_done_nm && !a_late && !x_trap && !x_refetch && (x_npc != ir_pnpc) != x_misp) begin
+  // (A conditional branch to the instruction that follows it is predicted taken or not with the
+  // same address; when the direction is wrong the redirect goes to that same address, which is
+  // harmless and not reported.)
+  always @(posedge clk) if (rst_n && x_done_nm && !a_late && !x_trap && !x_refetch && (x_npc != ir_pnpc) != x_misp &&
+                            !(op_branch && x_misp && x_npc == ir_pnpc)) begin
     $display("REDIRECT MISMATCH pc=%h ir=%h npc=%h pnpc=%h ptk=%b", ir_pc, ir, x_npc, ir_pnpc, ir_ptk);
     $stop;
   end
