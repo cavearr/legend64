@@ -81,7 +81,8 @@ module litedram_line_adapter #(
       state <= A_IDLE; ack <= 1'b0;
       req_seen <= req_now;          // whatever level the request line is at is not a request
       wb_valid <= 1'b0; wb_cmd_done <= 1'b0; wb_wd_done <= 1'b0;
-      wb_line <= '0; rd_line <= '0; wb_data <= '0; rdata <= '0;
+      // (the lines and the data have no reset: wb_valid, the state and ack say when they count,
+      // and the reset would be a net to more than a thousand registers)
     end else begin
       // the buffered write drains whatever else is going on
       if (wb_cmd_now && cmd_ready) wb_cmd_done <= 1'b1;
@@ -125,7 +126,7 @@ module litedram_line_adapter #(
   always_ff @(posedge clk) begin
     creq_s <= {creq_s[0], csr_req};
     if (rst) begin
-      c_busy <= 1'b0; csr_ack <= 1'b0; creq_s <= '0; csr_rdata <= '0;
+      c_busy <= 1'b0; csr_ack <= 1'b0; creq_s <= '0;
     end else if (c_busy) begin
       if (wb_ack) begin c_busy <= 1'b0; csr_ack <= 1'b1; csr_rdata <= wb_dat_r; end
     end else if (csr_ack) begin

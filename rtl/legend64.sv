@@ -1517,12 +1517,12 @@ module legend64 #(
     end
   end
 
-  // The multiplier's product register, in a block of its own with a synchronous reset: the
-  // output register of an FPGA's multiplier block has no asynchronous one, and with one here
-  // the register could not be part of it.
+  // The multiplier's product register, in a block of its own without a reset, so that it can be
+  // the output register of an FPGA's multiplier block (which has no asynchronous reset). It is
+  // read in X_MUL only, after it has been loaded, and the reset net to the multiplier blocks'
+  // reset pins was itself a failing path.
   always_ff @(posedge clk) begin
-    if (!rst_n) mul_p <= '0;
-    else if (MUL_INREG ? x_state == X_MULA : (x_first && !x_trap && is_mul)) mul_p <= mul_full[127:0];
+    if (MUL_INREG ? x_state == X_MULA : (x_first && !x_trap && is_mul)) mul_p <= mul_full[127:0];
   end
 
   // ------------------------------------------------------------------ sequential: pipeline and CSRs

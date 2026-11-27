@@ -484,11 +484,11 @@ module legend64_fpu (
     end
   end
 
-  // The mantissa product, in a block of its own with a synchronous reset, so that the register can
+  // The mantissa product, in a block of its own without a reset, so that the register can
   // be the output register of an FPGA's multiplier block (which has no asynchronous reset).
   always_ff @(posedge clk) begin
-    if (!rst_n) prod <= '0;
-    else if (state == S_PREP && is_fma) prod <= M1.mant * M2.mant;
+    // (no reset: read only after S_PREP has loaded it; the reset need not reach those blocks)
+    if (state == S_PREP && is_fma) prod <= M1.mant * M2.mant;
   end
 
   always_ff @(posedge clk or negedge rst_n) begin
