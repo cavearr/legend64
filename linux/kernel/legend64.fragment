@@ -275,3 +275,7 @@ CONFIG_FAT_DEFAULT_IOCHARSET="iso8859-1"
 CONFIG_NLS=y
 CONFIG_NLS_CODEPAGE_437=y
 CONFIG_NLS_ISO8859_1=y
+# The Ethernet PHY (Marvell 88E1111) through the MAC's management interface, when the device tree names it
+# (build-dtb.sh PHY=1); legend_eth selects the PHY library.
+CONFIG_PHYLIB=y
+CONFIG_MARVELL_PHY=y

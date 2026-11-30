@@ -153,6 +153,24 @@
 			interrupt-parent = <&plic>;
 			interrupts = <2>;
 			local-mac-address = [02 00 00 fa b1 e5];
+#ifdef LEGEND_PHY
+			/*
+			 * The board's PHY (Marvell 88E1111, SGMII to the MAC) on the MAC's management
+			 * interface (build-dtb.sh PHY=1: for a bitstream that has it, and a kernel with the
+			 * PHY's driver). The driver lets it offer 1000BASE-T full duplex only.
+			 */
+			phy-handle = <&phy7>;
+			phy-mode = "sgmii";
+
+			mdio {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				phy7: ethernet-phy@7 {
+					reg = <7>;
+				};
+			};
+#endif
 		};
 
 #ifdef LOWRISC_SD

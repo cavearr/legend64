@@ -38,6 +38,7 @@ cat > "$e/legend/Kconfig" <<'EOF'
 config LEGEND_ETH
 	tristate "legend64 native descriptor-ring Ethernet MAC (legend,eth)"
 	depends on OF && HAS_IOMEM && HAS_DMA
+	select PHYLIB
 	help
 	  Ethernet MAC of the legend64 VC707 SoC.  It DMAs packets directly
 	  to and from system RAM (cache coherent, no IOMMU).

@@ -31,12 +31,15 @@
 #include <linux/etherdevice.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
+#include <linux/iopoll.h>
 #include <linux/ip.h>
 #include <linux/ipv6.h>
 #include <linux/module.h>
 #include <linux/netdevice.h>
 #include <linux/of.h>
+#include <linux/of_mdio.h>
 #include <linux/of_net.h>
+#include <linux/phy.h>
 #include <linux/platform_device.h>
 #include <linux/skbuff.h>
 #include <linux/tcp.h>
@@ -118,7 +121,16 @@ struct fe_tx_buf {
 	enum fe_tx_map map;
 };
 
+/* the PHY's management interface (FEATURES bit 5) */
+#define FE_MDIO		0x84
+#define  FE_MDIO_BUSY		BIT(31)		/* written: start a frame */
+#define  FE_MDIO_WRITE		BIT(30)
+#define  FE_MDIO_ANSWERED	BIT(29)
+#define FE_FEAT_MDIO		BIT(5)
+
 struct fe_priv {
+	struct mii_bus *mii;		/* if the device tree gives the PHY (phy-handle) */
+	struct device_node *phy_node;
 	void __iomem *regs;
 	struct net_device *ndev;
 	struct device *dev;
@@ -467,6 +479,63 @@ static void fe_read_counters(struct fe_priv *p)
 	p->cnt_long = lng;
 }
 
+/* The PHY's registers. One frame at a time; the bus's lock is held by the caller. */
+static int fe_mdio_frame(struct fe_priv *p, u32 cmd)
+{
+	u32 v;
+	int err;
+
+	fe_wr(p, FE_MDIO, FE_MDIO_BUSY | cmd);
+	err = readl_poll_timeout(p->regs + FE_MDIO, v, !(v & FE_MDIO_BUSY), 20, 10000);
+	return err ? err : v;
+}
+
+static int fe_mdio_read(struct mii_bus *bus, int addr, int reg)
+{
+	int v = fe_mdio_frame(bus->priv, addr << 21 | reg << 16);
+
+	if (v < 0)
+		return v;
+	return v & FE_MDIO_ANSWERED ? v & 0xffff : 0xffff;	/* (nobody at the address: the line stays high) */
+}
+
+static int fe_mdio_write(struct mii_bus *bus, int addr, int reg, u16 val)
+{
+	int v = fe_mdio_frame(bus->priv, FE_MDIO_WRITE | addr << 21 | reg << 16 | val);
+
+	return v < 0 ? v : 0;
+}
+
+/* The link as the PHY has it (phylib sets the carrier). */
+static void fe_adjust_link(struct net_device *ndev)
+{
+	phy_print_status(ndev->phydev);
+}
+
+/*
+ * The MAC and its SGMII side run at 1000 Mbit/s full duplex only: that is all the PHY may offer
+ * the other end, or a link could come up at a speed nothing here can carry.
+ */
+static int fe_phy_connect(struct fe_priv *p)
+{
+	static const int not_ours[] = {
+		ETHTOOL_LINK_MODE_10baseT_Half_BIT, ETHTOOL_LINK_MODE_10baseT_Full_BIT,
+		ETHTOOL_LINK_MODE_100baseT_Half_BIT, ETHTOOL_LINK_MODE_100baseT_Full_BIT,
+		ETHTOOL_LINK_MODE_1000baseT_Half_BIT,
+	};
+	struct phy_device *phy;
+	int i;
+
+	phy = of_phy_connect(p->ndev, p->phy_node, fe_adjust_link, 0, PHY_INTERFACE_MODE_SGMII);
+	if (!phy)
+		return -ENODEV;
+	phy_set_max_speed(phy, SPEED_1000);
+	for (i = 0; i < ARRAY_SIZE(not_ours); i++)
+		phy_remove_link_mode(phy, not_ours[i]);
+	phy_attached_info(phy);
+	return 0;
+}
+
 static void fe_link_timer(struct timer_list *t)
 {
 	struct fe_priv *p = timer_container_of(p, t, link_timer);
@@ -474,6 +543,10 @@ static void fe_link_timer(struct timer_list *t)
 
 	fe_read_counters(p);
 
+	if (p->phy_node) {		/* (the PHY's driver has the link; this is for the counters) */
+		mod_timer(&p->link_timer, jiffies + HZ);
+		return;
+	}
 	if (up != netif_carrier_ok(p->ndev)) {
 		if (up)
 			netif_carrier_on(p->ndev);
@@ -539,6 +612,20 @@ static int fe_open(struct net_device *ndev)
 	fe_wr(p, FE_CTRL, p->ctrl);
 	fe_wr(p, FE_IRQ_ENABLE, FE_IRQ_ALL);
 	netif_carrier_off(ndev);
+	if (p->phy_node) {
+		int err = fe_phy_connect(p);
+
+		if (err) {
+			netdev_err(ndev, "the PHY the device tree names is not there\n");
+			fe_wr(p, FE_IRQ_ENABLE, 0);
+			fe_wr(p, FE_CTRL, 0);
+			napi_disable(&p->napi);
+			fe_wr(p, FE_CTRL, FE_CTRL_RING_RESET);
+			fe_free_buffers(p);
+			return err;
+		}
+		phy_start(ndev->phydev);
+	}
 	mod_timer(&p->link_timer, jiffies);
 	netif_start_queue(ndev);
 	return 0;
@@ -549,6 +636,10 @@ static int fe_stop(struct net_device *ndev)
 	struct fe_priv *p = netdev_priv(ndev);
 
 	netif_stop_queue(ndev);
+	if (ndev->phydev) {
+		phy_stop(ndev->phydev);
+		phy_disconnect(ndev->phydev);
+	}
 	timer_delete_sync(&p->link_timer);
 	fe_wr(p, FE_IRQ_ENABLE, 0);
 	fe_wr(p, FE_CTRL, 0);
@@ -678,6 +769,35 @@ static int fe_probe(struct platform_device *pdev)
 		netif_set_tso_max_segs(ndev, FE_TSO_MAX_SEGS);
 	}
 	ndev->features |= ndev->hw_features;
+	/*
+	 * The PHY, if the device tree names one (phy-handle, and an "mdio" node with it) and the
+	 * hardware reaches it. Without, the link is the MAC's own status bit, as it always was.
+	 */
+	p->phy_node = of_parse_phandle(dev->of_node, "phy-handle", 0);
+	if (p->phy_node && !(p->hw_feat & FE_FEAT_MDIO)) {
+		dev_warn(dev, "this hardware has no MDIO: the PHY in the device tree is not used\n");
+		of_node_put(p->phy_node);
+		p->phy_node = NULL;
+	}
+	if (p->phy_node) {
+		struct device_node *mdio = of_get_child_by_name(dev->of_node, "mdio");
+
+		p->mii = devm_mdiobus_alloc(dev);
+		if (!p->mii) {
+			of_node_put(mdio);
+			return -ENOMEM;
+		}
+		p->mii->name = "legend-eth mdio";
+		p->mii->priv = p;
+		p->mii->read = fe_mdio_read;
+		p->mii->write = fe_mdio_write;
+		p->mii->parent = dev;
+		snprintf(p->mii->id, MII_BUS_ID_SIZE, "%s", dev_name(dev));
+		err = devm_of_mdiobus_register(dev, p->mii, mdio);
+		of_node_put(mdio);
+		if (err)
+			return dev_err_probe(dev, err, "the MDIO bus could not be registered\n");
+	}
 	timer_setup(&p->link_timer, fe_link_timer, 0);
 	netif_napi_add(ndev, &p->napi, fe_poll);
 
