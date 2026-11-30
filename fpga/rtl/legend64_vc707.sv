@@ -307,22 +307,24 @@ module legend64_vc707 #(
     // SD_DEBUG: what the card's lines did since the host last began a command -- was the command line, was
     // DAT0 seen low while the host was not driving it, and how many card clocks there have been (the position
     // of the count's highest bit, 0..15)
-    reg        dbg_cmd_low, dbg_dat_low, dbg_oe_q, dbg_clk_q;
+    reg        dbg_cmd_low, dbg_dat_low, dbg_oe_q, dbg_clk_q, dbg_raw_low, dbg_doe;
     reg [15:0] dbg_clks;
     reg [3:0]  dbg_log;
     always @(posedge clk_sys) begin
       dbg_oe_q  <= sd_cmd_oe;
       dbg_clk_q <= sdio_clk;
-      if (sd_cmd_oe && !dbg_oe_q) begin dbg_cmd_low <= 1'b0; dbg_dat_low <= 1'b0; dbg_clks <= 16'd0; end
+      if (sd_cmd_oe && !dbg_oe_q) begin dbg_cmd_low <= 1'b0; dbg_dat_low <= 1'b0; dbg_clks <= 16'd0; dbg_raw_low <= 1'b0; dbg_doe <= 1'b0; end
       else begin
         if (!sd_cmd_oe && !sd_cmd_i) dbg_cmd_low <= 1'b1;
         if (!sd_dat_oe && !sd_hold && !sd_dat_i[0]) dbg_dat_low <= 1'b1;
+        if (sd_dat_i != 4'hf) dbg_raw_low <= 1'b1;      // any data line low, whoever drove it
+        if (sd_dat_oe) dbg_doe <= 1'b1;                 // the host drove the data lines
         if (sdio_clk && !dbg_clk_q && !(&dbg_clks)) dbg_clks <= dbg_clks + 16'd1;
       end
       dbg_log <= 4'd0;
       for (int i = 0; i < 16; i++) if (dbg_clks[i]) dbg_log <= 4'(i);
     end
-    assign sd_dbg = {dbg_cmd_low, dbg_log, sd_hold, sdio_det, sd_cmd_i, sd_dat_i, dbg_dat_low};
+    assign sd_dbg = {dbg_cmd_low, dbg_log, dbg_raw_low, dbg_doe, sd_cmd_i, sd_dat_i, dbg_dat_low};
   end else begin : g_nosd
     assign sd_dbg = 13'h0;
     assign sd_ack = 1'b0; assign sd_q = 64'h0; assign sd_irq = 1'b0;
