@@ -284,7 +284,7 @@ module legend64_vc707 #(
   wire         sd_ack, sd_irq, sd_x_req, sd_x_we, sd_x_gnt, sd_x_rvalid;
   wire [29:0]  sd_x_addr;
   wire [7:0]   sd_x_be;
-  wire [7:0]   sd_dbg;       // SD_DEBUG: {data lines held, card detect pin, command line, data lines 3:0, 1}
+  wire [12:0]  sd_dbg;       // SD_DEBUG, in the switch and button register: see g_sd
   generate if (SDCARD) begin : g_sd
     wire [3:0] sd_dat_o, sd_dat_i;
     wire       sd_cmd_o, sd_cmd_oe, sd_cmd_i, sd_dat_oe;
@@ -304,9 +304,27 @@ module legend64_vc707 #(
     for (genvar si = 0; si < 4; si = si + 1) begin : g_sdd
       IOBUF u_iobuf (.IO(sdio_dat[si]), .I(sd_dat_o[si] || (sd_hold && !sd_dat_oe)), .T(!(sd_dat_oe || sd_hold)), .O(sd_dat_i[si]));
     end
-    assign sd_dbg = {sd_hold, sdio_det, sd_cmd_i, sd_dat_i, 1'b1};
+    // SD_DEBUG: what the card's lines did since the host last began a command -- was the command line, was
+    // DAT0 seen low while the host was not driving it, and how many card clocks there have been (the position
+    // of the count's highest bit, 0..15)
+    reg        dbg_cmd_low, dbg_dat_low, dbg_oe_q, dbg_clk_q;
+    reg [15:0] dbg_clks;
+    reg [3:0]  dbg_log;
+    always @(posedge clk_sys) begin
+      dbg_oe_q  <= sd_cmd_oe;
+      dbg_clk_q <= sdio_clk;
+      if (sd_cmd_oe && !dbg_oe_q) begin dbg_cmd_low <= 1'b0; dbg_dat_low <= 1'b0; dbg_clks <= 16'd0; end
+      else begin
+        if (!sd_cmd_oe && !sd_cmd_i) dbg_cmd_low <= 1'b1;
+        if (!sd_dat_oe && !sd_hold && !sd_dat_i[0]) dbg_dat_low <= 1'b1;
+        if (sdio_clk && !dbg_clk_q && !(&dbg_clks)) dbg_clks <= dbg_clks + 16'd1;
+      end
+      dbg_log <= 4'd0;
+      for (int i = 0; i < 16; i++) if (dbg_clks[i]) dbg_log <= 4'(i);
+    end
+    assign sd_dbg = {dbg_cmd_low, dbg_log, sd_hold, sdio_det, sd_cmd_i, sd_dat_i, dbg_dat_low};
   end else begin : g_nosd
-    assign sd_dbg = 8'h00;
+    assign sd_dbg = 13'h0;
     assign sd_ack = 1'b0; assign sd_q = 64'h0; assign sd_irq = 1'b0;
     assign sd_x_req = 1'b0; assign sd_x_we = 1'b0; assign sd_x_addr = 30'h0; assign sd_x_wdata = 64'h0; assign sd_x_be = 8'h0;
     assign sdio_clk = 1'b0;
@@ -324,7 +342,7 @@ module legend64_vc707 #(
       .ext_irq(1'b0), .ext_irq2(sd_irq),
       .x_req(sd_x_req), .x_we(sd_x_we), .x_addr(sd_x_addr), .x_wdata(sd_x_wdata), .x_be(sd_x_be),
       .x_gnt(sd_x_gnt), .x_rvalid(sd_x_rvalid), .x_rdata(sd_x_rdata),
-      .uart_tx(UART_TX), .uart_rx(UART_RX), .led(soc_led), .dip(SD_DEBUG ? sd_dbg : GPIO_DIP_SW), .btn(GPIO_SW),
+      .uart_tx(UART_TX), .uart_rx(UART_RX), .led(soc_led), .dip(SD_DEBUG ? sd_dbg[7:0] : GPIO_DIP_SW), .btn(SD_DEBUG ? sd_dbg[12:8] : GPIO_SW),
       .mac_clk(eth_rx_clk), .mac_rst(eth_rx_rst), .mac_tx_clk(eth_tx_clk), .mac_tx_rst(eth_tx_rst), .tx_pcs_frames,
       .rx_tdata, .rx_tvalid, .rx_tlast, .rx_tuser, .tx_tdata, .tx_tvalid, .tx_tlast, .tx_tready,
       .pcs_status(pcspma_status),
