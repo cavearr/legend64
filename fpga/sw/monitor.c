@@ -709,8 +709,13 @@ int main(void) {
   arp_send(0, 0, my_ip);   // gratuitous ARP announces the address
 #if !defined(QUICK) || defined(AUTOBOOT)
   if (!selftest_failed) {
+#ifdef LOWRISC_SD
+    puts_("booting from the SD card, else the network, in 3 s; any key for the prompt\n");
+    if (wait_for(0, 3000) == 1 && !sd_boot(1)) tftp_boot();
+#else
     puts_("booting from the network in 3 s; any key for the prompt\n");
     if (wait_for(0, 3000) == 1) tftp_boot();
+#endif
   }
 #endif
   puts_("> ");
@@ -731,6 +736,9 @@ int main(void) {
     else if (c == 'U') { putch('\n'); loader_seen = 0; tftp_flash(); }
     else if (c == 'R') { putch('\n'); reconfigure(); }
     else if (c == 'L') serial_load();
+#ifdef LOWRISC_SD
+    else if (c == 's') { putch('\n'); sd_boot(1); }                      // start the system on the SD card
+#endif
     else if (c == 'p') { putch('\n'); phy_dump(); }                       // the Ethernet PHY's registers
     else if (c == 'c') { putch('\n'); sd_report(); }                      // the SD card slot: reads only
 #ifdef SD_WRITE_TEST
