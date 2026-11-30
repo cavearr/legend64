@@ -89,6 +89,25 @@ set_property -dict {PACKAGE_PIN BA41 IOSTANDARD LVCMOS18} [get_ports bpi_oe_n]
 set_property -dict {PACKAGE_PIN AL36 IOSTANDARD LVCMOS18} [get_ports bpi_ce_n]
 set_property -dict {PACKAGE_PIN AY37 IOSTANDARD LVCMOS18} [get_ports bpi_adv_n]
 
+# The SD card slot (J28; UG885: SDIO_CLK, SDIO_CMD, SDIO_DAT0..2, SDIO_CD_DAT3, SDIO_SDDET), through a level
+# shifter to the card's 3.3 V. Pull-ups on the command and data lines, added to whatever the board has. The
+# registers on the card's lines are in the pads (as LiteX's own I/O for this core does): the clock, the data
+# out and the data in then have the same, shortest, delays. (No slot in the design: none of this applies.)
+if {[llength [get_ports -quiet sdio_clk]]} {
+    set_property -dict {PACKAGE_PIN AN30 IOSTANDARD LVCMOS18 SLEW FAST} [get_ports sdio_clk]
+    set_property -dict {PACKAGE_PIN AP30 IOSTANDARD LVCMOS18 SLEW FAST PULLUP TRUE} [get_ports sdio_cmd]
+    set_property -dict {PACKAGE_PIN AR30 IOSTANDARD LVCMOS18 SLEW FAST PULLUP TRUE} [get_ports {sdio_dat[0]}]
+    set_property -dict {PACKAGE_PIN AU31 IOSTANDARD LVCMOS18 SLEW FAST PULLUP TRUE} [get_ports {sdio_dat[1]}]
+    set_property -dict {PACKAGE_PIN AV31 IOSTANDARD LVCMOS18 SLEW FAST PULLUP TRUE} [get_ports {sdio_dat[2]}]
+    set_property -dict {PACKAGE_PIN AT30 IOSTANDARD LVCMOS18 SLEW FAST PULLUP TRUE} [get_ports {sdio_dat[3]}]
+    set_property -dict {PACKAGE_PIN AP32 IOSTANDARD LVCMOS18 PULLUP TRUE} [get_ports sdio_det]
+    set_property IOB TRUE [get_ports {sdio_clk sdio_cmd sdio_dat[*]}]
+    # the card's clock is half the core clock or slower, data changed half a card
+    # clock from the edge that takes it; card detect goes through a synchroniser
+    set_false_path -to [get_ports {sdio_clk sdio_cmd sdio_dat[*]}]
+    set_false_path -from [get_ports {sdio_cmd sdio_dat[*] sdio_det}]
+}
+
 create_clock -period 8.000 -name sgmii_refclk [get_ports sgmii_refclk_p]
 # the transceiver's 62.5 MHz output clocks; the PHY's MMCMs derive the 125 MHz GMII clocks
 create_clock -period 16.000 -name eth_txout [get_pins u_eth/i_phy/GTXE2_CHANNEL/TXOUTCLK]

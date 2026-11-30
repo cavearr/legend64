@@ -7,6 +7,8 @@
 //
 // The SGMII PHY/PCS and the byte-stream MAC (LiteEth's PHY, eth_mac_1g and what they use) come
 // from synthgui's vc707_ethmin project, unmodified; legend_sgmii joins them.
+// The SD card slot (SDCARD) is LiteX's SD host as on the Sonata: legend_sd.sv, at 0x4000_f000 beside the
+// memory controller's registers, PLIC source 4, its DMA on the cache's device port after the Ethernet MAC's.
 // legend_freq: the frequency of clk in hertz, measured against a reference clock of known
 // frequency: a gate that turns over every eighth of a second of the reference is counted in clk.
 // The result reads zero until the first whole gate has passed, and is good to +-8 Hz. Software
@@ -65,7 +67,9 @@ module legend64_vc707 #(
     parameter bit          SYNC_CLK         = 1'b0,
     parameter bit          DUAL_ISSUE       = 1'b0,  // the core takes two instructions a cycle (see legend64)
     parameter bit          LATE_ALU         = 1'b1,  // with DUAL_ISSUE: see legend64
-    parameter bit          LINKED_MEM       = 1'b1   // with DUAL_ISSUE: see legend64
+    parameter bit          LINKED_MEM       = 1'b1,  // with DUAL_ISSUE: see legend64
+    parameter bit          SDCARD           = 1'b1,  // the SD card slot (legend_sd.sv); 0: its pins are left alone
+    parameter bit          SD_DET_HIGH      = 1'b0   // SDIO_SDDET is high with a card in the slot (else low)
 ) (
     input  wire        sys_clk_p,
     input  wire        sys_clk_n,
@@ -107,7 +111,13 @@ module legend64_vc707 #(
     output wire        bpi_ce_n,
     output wire        bpi_oe_n,
     output wire        bpi_we_n,
-    output wire        bpi_adv_n
+    output wire        bpi_adv_n,
+
+    // the SD card slot (J28, through the level shifter U65): native SD mode, four data lines
+    output wire        sdio_clk,
+    inout  wire        sdio_cmd,
+    inout  wire [3:0]  sdio_dat,
+    input  wire        sdio_det
 );
   // ------------------------------------------------------------------ memory controller
   // Either the Xilinx memory interface (calibrates itself in hardware) or a LiteDRAM core
@@ -118,9 +128,15 @@ module legend64_vc707 #(
   wire         mem_req, mem_we, mem_ack;
   wire [23:0]  mem_addr;
   wire [511:0] mem_wdata, mem_rdata;
-  wire         dcsr_req, dcsr_we, dcsr_ack;
+  // The register port at 0x4000_0000: the memory controller's registers (dcsr_*: LiteDRAM's, a handshake
+  // into its clock), and in the last 4 KiB (0x4000_f000) the SD host's, which is on the core's clock. The
+  // port's address is steady from before its request until after the answer, and a new request waits for
+  // every acknowledge to have gone.
+  wire         soc_dcsr_req, dcsr_we, dcsr_ack;
   wire [13:0]  dcsr_addr;
   wire [31:0]  dcsr_wdata, dcsr_rdata;
+  wire         sd_sel   = SDCARD && dcsr_addr[13:10] == 4'b1111;
+  wire         dcsr_req = soc_dcsr_req && !sd_sel;
 
   generate if (!LITEDRAM) begin : g_mig
     wire [27:0]  app_addr;
@@ -259,6 +275,34 @@ module legend64_vc707 #(
   end endgenerate
   legend_freq #(.REF_HZ((LITEDRAM && !SYNC_CLK) ? 100_000_000 : 200_000_000)) u_freq (
       .ref_clk(freq_ref), .ref_rst(mem_rst), .clk(clk_sys), .rst(rst_sys), .hz(clk_meas_hz));
+
+  // ---- the SD card host (legend_sd.sv, as on the Sonata): registers at 0x4000_f000, interrupt PLIC source 4,
+  // DMA on the SoC's device port into the cache. The card's clock is the core clock divided by 2 or more.
+  wire [7:0]   dcsr_be;
+  wire [63:0]  dcsr_wdata64, sd_q, sd_x_wdata, sd_x_rdata;
+  wire         sd_ack, sd_irq, sd_x_req, sd_x_we, sd_x_gnt, sd_x_rvalid;
+  wire [29:0]  sd_x_addr;
+  wire [7:0]   sd_x_be;
+  generate if (SDCARD) begin : g_sd
+    wire [3:0] sd_dat_o, sd_dat_i;
+    wire       sd_cmd_o, sd_cmd_oe, sd_cmd_i, sd_dat_oe;
+    legend_sd u_sd (
+        .clk(clk_sys), .rst(rst_sys),
+        .req(soc_dcsr_req && sd_sel), .we(dcsr_we), .addr(dcsr_addr[9:1]), .be(dcsr_be), .wdata(dcsr_wdata64),
+        .ack(sd_ack), .rdata(sd_q), .irq(sd_irq),
+        .x_req(sd_x_req), .x_we(sd_x_we), .x_addr(sd_x_addr), .x_wdata(sd_x_wdata), .x_be(sd_x_be),
+        .x_gnt(sd_x_gnt), .x_rvalid(sd_x_rvalid), .x_rdata(sd_x_rdata),
+        .sd_clk(sdio_clk), .sd_cmd_o(sd_cmd_o), .sd_cmd_oe(sd_cmd_oe), .sd_cmd_i(sd_cmd_i),
+        .sd_dat_o(sd_dat_o), .sd_dat_oe(sd_dat_oe), .sd_dat_i(sd_dat_i), .sd_cd_n(sdio_det ^ SD_DET_HIGH));
+    IOBUF u_iobuf_sdcmd (.IO(sdio_cmd), .I(sd_cmd_o), .T(!sd_cmd_oe), .O(sd_cmd_i));
+    for (genvar si = 0; si < 4; si = si + 1) begin : g_sdd
+      IOBUF u_iobuf (.IO(sdio_dat[si]), .I(sd_dat_o[si]), .T(!sd_dat_oe), .O(sd_dat_i[si]));
+    end
+  end else begin : g_nosd
+    assign sd_ack = 1'b0; assign sd_q = 64'h0; assign sd_irq = 1'b0;
+    assign sd_x_req = 1'b0; assign sd_x_we = 1'b0; assign sd_x_addr = 30'h0; assign sd_x_wdata = 64'h0; assign sd_x_be = 8'h0;
+    assign sdio_clk = 1'b0;
+  end endgenerate
   legend64_soc #(.CLK_HZ(CLK_HZ), .BUILD_ID(BUILD_ID), .BOOT_HEX(BOOT_HEX),
                 .CACHE_LINES_LOG2(CACHE_LINES_LOG2), .TLB_ENTRIES(TLB_ENTRIES),
                 .UART_WAIT_MEASURED(1'b1), .MEM_SYNC(SYNC_CLK), .DUAL_ISSUE(DUAL_ISSUE),
@@ -266,7 +310,12 @@ module legend64_vc707 #(
       .clk(clk_sys), .rst(rst_sys), .ddr_ready(ddr_ready || LITEDRAM), .ddr_soft(LITEDRAM),
       .clk_meas_hz,
       .mem_req, .mem_we, .mem_addr, .mem_wdata, .mem_ack, .mem_rdata,
-      .dcsr_req, .dcsr_we, .dcsr_addr, .dcsr_wdata, .dcsr_ack, .dcsr_rdata,
+      .dcsr_req(soc_dcsr_req), .dcsr_we, .dcsr_addr, .dcsr_wdata,
+      .dcsr_ack(dcsr_ack || sd_ack), .dcsr_rdata(sd_sel ? sd_q[31:0] : dcsr_rdata),
+      .dcsr_be, .dcsr_wdata64, .dcsr_wide(sd_sel), .dcsr_rdata_hi(sd_q[63:32]),
+      .ext_irq(1'b0), .ext_irq2(sd_irq),
+      .x_req(sd_x_req), .x_we(sd_x_we), .x_addr(sd_x_addr), .x_wdata(sd_x_wdata), .x_be(sd_x_be),
+      .x_gnt(sd_x_gnt), .x_rvalid(sd_x_rvalid), .x_rdata(sd_x_rdata),
       .uart_tx(UART_TX), .uart_rx(UART_RX), .led(soc_led), .dip(GPIO_DIP_SW), .btn(GPIO_SW),
       .mac_clk(eth_rx_clk), .mac_rst(eth_rx_rst), .mac_tx_clk(eth_tx_clk), .mac_tx_rst(eth_tx_rst), .tx_pcs_frames,
       .rx_tdata, .rx_tvalid, .rx_tlast, .rx_tuser, .tx_tdata, .tx_tvalid, .tx_tlast, .tx_tready,

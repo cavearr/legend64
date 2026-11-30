@@ -7,17 +7,20 @@
 #   TIMEBASE_HZ=12500000 ./build-dtb.sh      CPU/mtime clock, default 50000000
 #   BOOTARGS_NFS="..." / BOOTARGS_INITRAMFS="..."   replace a command line
 #   INITRD_ADDR=0x88000000                   where the boot monitor puts the initramfs
+#   SD=1                                     with the SD card slot (/dev/mmcblk0): only for a bitstream that has it
+#   SD_HZ=12500000                           with SD=1: the card's fastest clock, default 25000000
 # The initramfs variant records the exact initramfs size, so rerun this after
 # build-initramfs.sh.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-T=/home/jonathan/riscv/tools/root
+T=${TOOLS_ROOT:-/home/jonathan/riscv/tools/root}
 DTC="env LD_LIBRARY_PATH=$T/usr/lib/x86_64-linux-gnu $T/usr/bin/dtc"
 CPP="cpp -nostdinc -undef -x assembler-with-cpp -P"
 TIMEBASE_HZ=${TIMEBASE_HZ:-50000000}
 INITRD_ADDR=${INITRD_ADDR:-0x88000000}
 BOOTARGS_INITRAMFS=${BOOTARGS_INITRAMFS:-console=ttyS0,115200 earlycon rdinit=/init}
 dts=$here/dts/legend64-vc707.dts
+if [ "${SD:-0}" = 1 ]; then CPP="$CPP -DLEGEND_SD"; [ -n "${SD_HZ:-}" ] && CPP="$CPP -DLEGEND_SD_HZ=$SD_HZ"; fi
 mkdir -p "$here/out"
 
 nfs_args=(-DTIMEBASE_HZ="$TIMEBASE_HZ")

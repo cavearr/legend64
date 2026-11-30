@@ -8,6 +8,7 @@
  *                 clock changes), default 50 MHz
  *   BOOTARGS      kernel command line, default = NFS root
  *   INITRD_START / INITRD_END   when defined, describe a preloaded initramfs
+ *   LEGEND_SD     the SD card slot (build-dtb.sh SD=1); LEGEND_SD_HZ: the card's fastest clock, default 25 MHz
  */
 #ifndef TIMEBASE_HZ
 #define TIMEBASE_HZ 50000000
@@ -38,6 +39,24 @@
 #endif
 	};
 
+#ifdef LEGEND_SD
+	/* the core clock, for the SD host's divider (the monitor writes the measured clock here, as in /cpus) */
+	sys_clk: sys-clk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <TIMEBASE_HZ>;
+	};
+
+	/* the SD slot's supply: the board's 3.3 V, always on (the driver would assume as much, with a warning) */
+	vreg_mmc: regulator-mmc {
+		compatible = "regulator-fixed";
+		regulator-name = "vreg_mmc";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+	};
+
+#endif
 	cpus {
 		#address-cells = <1>;
 		#size-cells = <0>;
@@ -133,6 +152,33 @@
 			local-mac-address = [02 00 00 fa b1 e5];
 		};
 
+#ifdef LEGEND_SD
+		/*
+		 * The SD card slot: LiteX's SD host (fpga/rtl/legend_sd.sv, LiteSDCard; fpga/litesdcard/csr.csv),
+		 * mainline's litex_mmc driver, as on the Sonata. Its registers are the last 4 KiB of the memory
+		 * controller's register port; the driver's DMA addresses are the processor's physical addresses.
+		 * A kernel given this node must only be started on a bitstream that has the SD host.
+		 */
+		mmc0: mmc@4000f800 {
+			compatible = "litex,mmc";
+			reg = <0x0 0x4000f800 0x0 0x1c>,
+			      <0x0 0x4000f81c 0x0 0x2c>,
+			      <0x0 0x4000f848 0x0 0x20>,
+			      <0x0 0x4000f868 0x0 0x20>,
+			      <0x0 0x4000f888 0x0 0x0c>;
+			reg-names = "phy", "core", "reader", "writer", "irq";
+			clocks = <&sys_clk>;
+			vmmc-supply = <&vreg_mmc>;
+			bus-width = <4>;
+#ifndef LEGEND_SD_HZ
+#define LEGEND_SD_HZ 25000000
+#endif
+			max-frequency = <LEGEND_SD_HZ>;
+			interrupt-parent = <&plic>;
+			interrupts = <4>;
+		};
+
+#endif
 		/*
 		 * The register that reloads the FPGA from its flash, as a syscon of
 		 * its own so that the reboot node's offset is 0: OpenSBI, which

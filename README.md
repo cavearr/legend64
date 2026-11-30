@@ -66,6 +66,24 @@ How to read these:
   taken with a load average between 1 and 2.5, and its figures may be a few percent low.
 * Timing: legend64 meets 100 MHz with +0.001 ns of setup slack, Rocket with +0.177 ns.
 
+## The SD card slot
+
+The VC707's SD slot is LiteX's SD host, LiteSDCard, as on the Sonata board (`fpga/rtl/legend_sd.sv`
+around the generated `fpga/litesdcard/litesdcard_core.v`): native SD mode on four data lines, its
+registers at `0x4000_f000` (the last 4 KiB of the memory controller's register port), PLIC source 4,
+its DMA on the cache's device port after the Ethernet MAC. It is in the bitstream by default
+(`LEGEND_SD=0` to `fpga/scripts/build.tcl` leaves it out).
+
+* The monitor's `c` reports the slot and reads the card (registers, interrupt, card detect,
+  initialisation, the SCR and block 0 by DMA); it writes nothing to the card.
+* Simulation, with a card model: `make -C fpga/sw OUT=$PWD/build/fpga $PWD/build/fpga/boot_sdsim.hex`,
+  `scripts/build_sd_tb.sh sd_d1 -GDUAL_ISSUE=1`, `build/sim/sd_d1` (`+nosd`: an empty slot).
+* Linux: mainline's `litex_mmc` driver, in the kernel configuration; the device tree has the slot with
+  `SD=1 linux/build-dtb.sh` (only for a bitstream that has it), and the card is `/dev/mmcblk0`.
+  The card's clock is limited to 25 MHz (`SD_HZ` to change it).
+* The card-detect pin is taken as low with a card in the slot (`SD_DET_HIGH` in `legend64_vc707.sv`
+  for the other sense); `c` shows which it is.
+
 ## Dependencies
 
 Submodules, each pinned to the commit the design was built and tested with:

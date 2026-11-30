@@ -6,7 +6,7 @@
 // kernel configuration serve both:
 //   0x0001_0000  64 KiB boot memory (block RAM, holds the monitor; reset entry)
 //   0x0200_0000  CLINT: msip +0x0, mtimecmp +0x4000, mtime +0xbff8 (counts clock cycles)
-//   0x0c00_0000  PLIC (source 10: UART, source 2: Ethernet)
+//   0x0c00_0000  PLIC (source 10: UART, source 2: Ethernet, source 3: ext_irq)
 //   0x1000_0000  16550-compatible UART, byte registers
 //   0x2000_0000  board: LEDs +0, switches/buttons +4, status +8, clock Hz +0xc, build id +0x10,
 //                reconfigure +0x18 (writing 0x4950_5247 reloads the FPGA from its flash)
@@ -16,7 +16,7 @@
 //   0x6000_0000  the configuration flash (see legend_flash.sv): the 32 MiB image the board's
 //                switch selects, repeated four times to fill the device's 128 MiB, because
 //                the kernel's driver touches every part of the device it has identified
-//   0x8000_0000  1 GiB DDR3 through the cache
+//   0x8000_0000  main memory through the cache: 1 GiB of DDR3 on the VC707, 2^MEM_ADDR_BITS bytes in general
 module legend64_soc #(
     parameter int unsigned CLK_HZ   = 50_000_000,
     parameter int unsigned BAUD     = 115_200,
@@ -28,7 +28,17 @@ module legend64_soc #(
     parameter bit          MEM_SYNC = 1'b0,            // the memory controller runs on clk (see legend_cache)
     parameter bit          DUAL_ISSUE = 1'b0,          // the core takes two instructions a cycle (see legend64)
     parameter bit          LATE_ALU   = 1'b1,          // with DUAL_ISSUE: see legend64
-    parameter bit          LINKED_MEM = 1'b1           // with DUAL_ISSUE: two accesses to one cache line together
+    parameter bit          LINKED_MEM = 1'b1,           // with DUAL_ISSUE: two accesses to one cache line together
+    // Main memory is 2^MEM_ADDR_BITS bytes at 0x8000_0000 (30: the VC707's 1 GiB). The decode keeps
+    // the whole gigabyte, so a smaller memory repeats through it; mem_addr's upper bits are zero.
+    parameter int          MEM_ADDR_BITS = 30,
+    // A read-only memory behind the same cache (ROM_BITS = 0: none): 2^ROM_BITS bytes at ROM_BASE, aligned to
+    // its size. The cache's address space is then twice the larger of the two memories, the ROM in its upper
+    // half: a line of the ROM is asked of the memory port with the top bit of the line number set (bit
+    // max(MEM_ADDR_BITS, ROM_BITS) - 6 of mem_addr). Nothing writes it back: the port answers such a write
+    // without doing it. (The Sonata's serial flash, for a kernel that executes in place.)
+    parameter logic [63:0] ROM_BASE = 64'h0,
+    parameter int          ROM_BITS = 0
 ) (
     input  logic         clk,
     input  logic         rst,          // synchronous
@@ -51,12 +61,34 @@ module legend64_soc #(
     output logic [31:0]  dcsr_wdata,
     input  logic         dcsr_ack,     // asynchronous
     input  logic [31:0]  dcsr_rdata,
+    // for memory on this port (the Sonata's frame buffer): the access as the core makes it, 1 to 8 bytes of the
+    // doubleword at dcsr_addr[13:1] -- its byte enables (zero for a read, which is answered with the whole doubleword) and all 64 bits of write data;
+    // dcsr_wide (sampled with the answer) says dcsr_rdata is that doubleword's low word and dcsr_rdata_hi its
+    // high word, instead of the one word at dcsr_addr
+    output logic [7:0]   dcsr_be,
+    output logic [63:0]  dcsr_wdata64,
+    input  logic         dcsr_wide,
+    input  logic [31:0]  dcsr_rdata_hi,
 
     output logic         uart_tx,
     input  logic         uart_rx,
     output logic [7:0]   led,
     input  logic [7:0]   dip,
     input  logic [4:0]   btn,
+    input  logic         ext_irq,      // a board's own interrupt source (PLIC source 3), level, synchronous to clk
+    input  logic         ext_irq2 = 1'b0,   // a second one (PLIC source 4)
+    // A board's own DMA master on the cache's device port (see legend_cache), which it shares with the Ethernet
+    // MAC here (the MAC first; on a board that does not use the MAC it never asks): a doubleword of main memory
+    // at x_addr (the offset from 0x8000_0000; bits 2:0 ignored) with byte enables. x_gnt in the cycle the
+    // request is taken; a read's data with x_rvalid, a cycle or more later, and no other read before it.
+    input  logic         x_req = 1'b0,
+    input  logic         x_we = 1'b0,
+    input  logic [29:0]  x_addr = '0,
+    input  logic [63:0]  x_wdata = '0,
+    input  logic [7:0]   x_be = '0,
+    output logic         x_gnt,
+    output logic         x_rvalid,
+    output logic [63:0]  x_rdata,
 
     // Ethernet MAC byte streams, on the MAC's clock
     input  logic         mac_clk,      // the MAC's receive side
@@ -115,15 +147,27 @@ module legend64_soc #(
   );
 
   // ------------------------------------------------------------------ address decode
+  // i_ddr / d_ddr: through the cache -- main memory or the read-only memory
+  localparam int RB = ROM_BITS == 0 ? 1 : ROM_BITS;                                    // (a legal slice when there is none)
+  localparam int CA = ROM_BITS == 0 ? MEM_ADDR_BITS : (MEM_ADDR_BITS > ROM_BITS ? MEM_ADDR_BITS : ROM_BITS) + 1;
   logic        bw_v;
-  logic i_boot, i_ddr, d_boot, d_ddr, d_mmio, d_ok;
+  logic i_boot, i_ddr, d_boot, d_ddr, d_mmio, i_rom, d_rom, d_ok;
   logic        b_v, b_we, b_done, mmio_gnt;   // the device bus (below); declared here, ahead of every use
   assign d_ok = mmio_gnt && !bw_v;
+  logic [CA-1:0] i_caddr, d_caddr;
+  assign i_rom  = ROM_BITS != 0 && imem_addr[63:RB] == ROM_BASE[63:RB];
+  assign d_rom  = ROM_BITS != 0 && dmem_addr[63:RB] == ROM_BASE[63:RB];
   assign i_boot = imem_addr[63:16] == 48'h1;
-  assign i_ddr  = imem_addr[63:30] == 34'h2;
+  assign i_ddr  = imem_addr[63:30] == 34'h2 || i_rom;
   assign d_boot = dmem_addr[63:16] == 48'h1;
-  assign d_ddr  = dmem_addr[63:30] == 34'h2;
+  assign d_ddr  = dmem_addr[63:30] == 34'h2 || d_rom;
   assign d_mmio = !d_boot && !d_ddr;
+  always_comb begin
+    i_caddr = CA'(imem_addr[MEM_ADDR_BITS-1:0]);
+    d_caddr = CA'(dmem_addr[MEM_ADDR_BITS-1:0]);
+    if (i_rom) begin i_caddr = CA'(imem_addr[RB-1:0]); i_caddr[CA-1] = 1'b1; end
+    if (d_rom) begin d_caddr = CA'(dmem_addr[RB-1:0]); d_caddr[CA-1] = 1'b1; end
+  end
 
   // ------------------------------------------------------------------ boot memory
   // The instruction port takes its address from a register: the fetch address comes late out of
@@ -173,15 +217,36 @@ module legend64_soc #(
   logic [7:0]  e_be;
   logic [31:0] st_rd_n, st_rd_cyc, st_wr_n, st_wr_cyc;
   logic [15:0] st_rd_max, st_wr_max;
-  legend_cache #(.LINES_LOG2(CACHE_LINES_LOG2), .MEM_SYNC(MEM_SYNC), .I_WIDE(DUAL_ISSUE), .D_LINK(DUAL_ISSUE && LINKED_MEM)) u_cache (
+  logic [CA-7:0] c_mem_addr;
+  // the cache's device port: the Ethernet MAC (e_*) or the board's DMA master (x_*); a read's answer goes to
+  // the one that asked
+  logic        ce_req, ce_we, ce_gnt, ce_rvalid, ce_rd_x;
+  logic [29:0] ce_addr;
+  logic [63:0] ce_wdata, ce_rdata;
+  logic [7:0]  ce_be;
+  assign ce_req   = e_req || x_req;
+  assign ce_we    = e_req ? e_we    : x_we;
+  assign ce_addr  = e_req ? e_addr  : x_addr;
+  assign ce_wdata = e_req ? e_wdata : x_wdata;
+  assign ce_be    = e_req ? e_be    : x_be;
+  assign e_gnt    = ce_gnt && e_req;
+  assign x_gnt    = ce_gnt && !e_req;
+  assign e_rvalid = ce_rvalid && !ce_rd_x;
+  assign x_rvalid = ce_rvalid && ce_rd_x;
+  assign e_rdata  = ce_rdata;
+  assign x_rdata  = ce_rdata;
+  always_ff @(posedge clk) if (ce_req && ce_gnt && !ce_we) ce_rd_x <= !e_req;
+  assign mem_addr = 24'(c_mem_addr);
+  legend_cache #(.LINES_LOG2(CACHE_LINES_LOG2), .ADDR_BITS(CA), .MEM_SYNC(MEM_SYNC), .I_WIDE(DUAL_ISSUE), .D_LINK(DUAL_ISSUE && LINKED_MEM)) u_cache (
       .clk, .rst(!core_rst_n),
-      .i_req(i_req && i_ddr), .i_addr(imem_addr[29:0]), .i_gnt(c_i_gnt), .i_rvalid(c_i_rvalid), .i_rdata(c_i_rdata),
-      .d_req(dmem_req && d_ddr && d_ok), .d_we(dmem_we), .d_addr(dmem_addr[29:0]), .d_wdata(dmem_wdata), .d_be(dmem_be),
+      .i_req(i_req && i_ddr), .i_addr(i_caddr), .i_gnt(c_i_gnt), .i_rvalid(c_i_rvalid), .i_rdata(c_i_rdata),
+      .d_req(dmem_req && d_ddr && d_ok), .d_we(dmem_we), .d_addr(d_caddr), .d_wdata(dmem_wdata), .d_be(dmem_be),
       .d_gnt(c_d_gnt), .d_rvalid(c_d_rvalid), .d_rdata(c_d_rdata),
       .d2_req(dmem2_req && dmem2_ram && d_ok), .d2_we(dmem2_we), .d2_off(dmem2_off), .d2_wdata(dmem2_wdata), .d2_be(dmem2_be),
       .d2_rdata(dmem2_rdata),
-      .e_req, .e_we, .e_addr, .e_wdata, .e_be, .e_gnt, .e_rvalid, .e_rdata,
-      .mem_req, .mem_we, .mem_addr, .mem_wdata, .mem_ack, .mem_rdata,
+      .e_req(ce_req), .e_we(ce_we), .e_addr(CA'(ce_addr[MEM_ADDR_BITS-1:0])), .e_wdata(ce_wdata), .e_be(ce_be),
+      .e_gnt(ce_gnt), .e_rvalid(ce_rvalid), .e_rdata(ce_rdata),
+      .mem_req, .mem_we, .mem_addr(c_mem_addr), .mem_wdata, .mem_ack, .mem_rdata,
       .stat_rd_count(st_rd_n), .stat_rd_cycles(st_rd_cyc), .stat_wr_count(st_wr_n), .stat_wr_cycles(st_wr_cyc),
       .stat_rd_max(st_rd_max), .stat_wr_max(st_wr_max)
   );
@@ -226,15 +291,18 @@ module legend64_soc #(
   // An access to the memory controller's registers is granted only when its handshake has
   // completed; the core holds the request steady until then.
   (* ASYNC_REG = "TRUE" *) logic [1:0] dcsr_ack_s;
-  logic [31:0] dcsr_q;
+  logic [31:0] dcsr_q, dcsr_q_hi;
+  logic        dcsr_q_wide;
+  assign dcsr_be      = b_be;
+  assign dcsr_wdata64 = b_wdata;
   assign dcsr_addr  = b_addr[15:2];
   assign dcsr_we    = b_we;
   assign dcsr_wdata = wr32;
   assign dcsr_gnt   = dcsr_req && dcsr_ack_s[1];
   always_ff @(posedge clk) begin
     dcsr_ack_s <= {dcsr_ack_s[0], dcsr_ack};
-    if (!core_rst_n) begin dcsr_req <= 1'b0; dcsr_ack_s <= '0; dcsr_q <= '0; end
-    else if (dcsr_gnt) begin dcsr_req <= 1'b0; dcsr_q <= dcsr_rdata; end
+    if (!core_rst_n) begin dcsr_req <= 1'b0; dcsr_ack_s <= '0; dcsr_q <= '0; dcsr_q_hi <= '0; dcsr_q_wide <= 1'b0; end
+    else if (dcsr_gnt) begin dcsr_req <= 1'b0; dcsr_q <= dcsr_rdata; dcsr_q_hi <= dcsr_rdata_hi; dcsr_q_wide <= dcsr_wide; end
     else if (b_v && sel_dcsr && !dcsr_ack_s[1]) dcsr_req <= 1'b1;
   end
 
@@ -257,6 +325,8 @@ module legend64_soc #(
     plic_src = '0;
     plic_src[10] = uart_irq;
     plic_src[2]  = eth_irq;
+    plic_src[3]  = ext_irq;
+    plic_src[4]  = ext_irq2;
   end
   legend_plic u_plic (
       .clk, .rst(!core_rst_n),
@@ -339,7 +409,7 @@ module legend64_soc #(
   assign dmem2_gnt   = DUAL_ISSUE && LINKED_MEM && dmem2_ram && dmem_gnt;
   assign dmem_rvalid = boot_d_rv || mmio_rv || c_d_rvalid;
   assign dmem_rdata  = boot_d_rv ? boot_dq
-                     : mmio_rv ? (mmio_src == 3'd1 ? {2{plic_q}} : mmio_src == 3'd2 ? {2{eth_q}} : mmio_src == 3'd3 ? {2{dcsr_q}}
+                     : mmio_rv ? (mmio_src == 3'd1 ? {2{plic_q}} : mmio_src == 3'd2 ? {2{eth_q}} : mmio_src == 3'd3 ? (dcsr_q_wide ? {dcsr_q_hi, dcsr_q} : {2{dcsr_q}})
                                 : mmio_src == 3'd4 ? fl_q : mmio_q)
                      : c_d_rdata;
 endmodule

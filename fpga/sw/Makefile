@@ -25,7 +25,7 @@ $(OUT)/ddr/glue.o: ddr/glue.c
 	$(P)gcc $(DDR_CFLAGS) -c $< -o $@
 
 CFLAGS := -march=rv64gc -mabi=lp64d -mcmodel=medany -O2 -static -nostdlib -nostartfiles -ffreestanding -fno-builtin-memcpy -fno-math-errno -Wall
-$(OUT)/boot.hex: crt0.S monitor.c ../../sw/common/libmin.c link.ld $(DDR_OBJS)
+$(OUT)/boot.hex: crt0.S monitor.c sdcard.h ../../sw/common/libmin.c link.ld $(DDR_OBJS)
 	@mkdir -p $(OUT)
 	$(P)gcc $(CFLAGS) -T link.ld -Wl,--no-warn-rwx-segments -Wl,--gc-sections -o $(OUT)/boot.elf crt0.S monitor.c ../../sw/common/libmin.c $(DDR_OBJS)
 	$(P)objcopy -O binary $(OUT)/boot.elf $(OUT)/boot.bin
@@ -34,10 +34,16 @@ $(OUT)/boot.hex: crt0.S monitor.c ../../sw/common/libmin.c link.ld $(DDR_OBJS)
 	@$(P)size $(OUT)/boot.elf
 
 # the same monitor without the power-on self-test, for simulation
-$(OUT)/boot_quick.hex: crt0.S monitor.c ../../sw/common/libmin.c link.ld
+$(OUT)/boot_quick.hex: crt0.S monitor.c sdcard.h ../../sw/common/libmin.c link.ld
 	$(P)gcc $(CFLAGS) -DQUICK -T link.ld -Wl,--no-warn-rwx-segments -o $(OUT)/boot_quick.elf crt0.S monitor.c ../../sw/common/libmin.c
 	$(P)objcopy -O binary $(OUT)/boot_quick.elf $(OUT)/boot_quick.bin
 	python3 ../../sw/common/bin2hex.py $(OUT)/boot_quick.bin $@ 8
+# and with the SD card's write test ('C'), for fpga/tb/tb_sd.sv
+$(OUT)/boot_sdsim.hex: crt0.S monitor.c sdcard.h ../../sw/common/libmin.c link.ld
+	@mkdir -p $(OUT)
+	$(P)gcc $(CFLAGS) -DQUICK -DSD_WRITE_TEST -T link.ld -Wl,--no-warn-rwx-segments -o $(OUT)/boot_sdsim.elf crt0.S monitor.c ../../sw/common/libmin.c
+	$(P)objcopy -O binary $(OUT)/boot_sdsim.elf $(OUT)/boot_sdsim.bin
+	python3 ../../sw/common/bin2hex.py $(OUT)/boot_sdsim.bin $@ 8
 .DEFAULT_GOAL := all
 all: $(OUT)/boot.hex $(OUT)/boot_quick.hex
 

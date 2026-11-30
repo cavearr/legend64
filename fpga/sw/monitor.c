@@ -423,7 +423,8 @@ static void serial_load(void) {
 
 // A device tree handed to the next stage is given this machine's clock: the timebase and the
 // CPU's clock frequency, the properties of /cpus and of its children, are overwritten in place
-// with the measured clock. So one device tree serves a bitstream at any clock.
+// with the measured clock; so is the frequency of the fixed clock "sys-clk" at the root, from which
+// the SD host's driver works out the card's clock. So one device tree serves a bitstream at any clock.
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 static int name_is(const uint8_t *p, const char *s) { while (*s) if (*p++ != (uint8_t)*s++) return 0; return *p == 0; }
 static void fdt_set_clock(uint64_t addr, uint32_t hz) {
@@ -436,7 +437,7 @@ static void fdt_set_clock(uint64_t addr, uint32_t hz) {
     uint32_t tok = be32(p); p += 4;
     if (tok == 1) {                                        // a node begins: its name, padded
       depth++;
-      if (depth == 2 && name_is(p, "cpus")) cpus = depth;
+      if (depth == 2 && (name_is(p, "cpus") || name_is(p, "sys-clk"))) cpus = depth;
       while (p < end && *p) p++;
       p = (uint8_t *)(((uint64_t)p + 4) & ~3UL);
     } else if (tok == 2) {                                 // a node ends
@@ -632,6 +633,16 @@ static void tftp_boot(void) {
   boot_arg = boot_files[n - 1].addr;
 }
 
+// ---------------------------------------------------------------- the SD card slot
+static void putsize(uint64_t bytes) {
+  static const char *const unit[] = {" bytes", " KiB", " MiB", " GiB"};
+  int u = 0;
+  while (u < 3 && !(bytes & 1023)) { bytes >>= 10; u++; }
+  putdec(bytes); puts_(unit[u]);
+}
+static void wait_ms(unsigned ms) { for (uint64_t t0 = MTIME; MTIME - t0 < (uint64_t)(CLOCK_HZ / 1000) * ms; ) ; }
+#include "sdcard.h"                // 'c' (and, in the simulation's monitor, 'C'); the Sonata's, unchanged
+
 int main(void) {
   LEDS = 1;
   puts_("\n\nlegend64 on VC707 - RV64GC boot monitor\n");
@@ -680,6 +691,10 @@ int main(void) {
     else if (c == 'U') { putch('\n'); loader_seen = 0; tftp_flash(); }
     else if (c == 'R') { putch('\n'); reconfigure(); }
     else if (c == 'L') serial_load();
+    else if (c == 'c') { putch('\n'); sd_report(); }                      // the SD card slot: reads only
+#ifdef SD_WRITE_TEST
+    else if (c == 'C') { putch('\n'); sd_write_test(); }
+#endif
     else if (c == 'g') boot((void (*)(uint64_t, uint64_t))DDR_BASE, 0);
     else continue;
     puts_("> ");

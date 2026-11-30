@@ -16,7 +16,8 @@ set litedram [expr {$ddr eq "litedram"}]
 set eth $root/third_party/synthgui/projects/vc707_ethmin-src
 # From the environment, for a build from a worktree or for another clock: the Ethernet sources' directory
 # (LEGEND_ETH), a LiteDRAM core generated for the clock (LEGEND_LITEDRAM, default fpga/litedram/build), the boot
-# monitor built against it (LEGEND_BOOT_HEX) and DUAL_ISSUE (LEGEND_DUAL, default 0).
+# monitor built against it (LEGEND_BOOT_HEX), DUAL_ISSUE (LEGEND_DUAL, default 0) and the SD card slot
+# (LEGEND_SD, default 1; 0 builds without it).
 if {[info exists ::env(LEGEND_ETH)]} {set eth $::env(LEGEND_ETH)}
 set ldir $root/fpga/litedram/build
 if {[info exists ::env(LEGEND_LITEDRAM)]} {set ldir $::env(LEGEND_LITEDRAM)}
@@ -24,6 +25,8 @@ set boothex $root/build/fpga/boot.hex
 if {[info exists ::env(LEGEND_BOOT_HEX)]} {set boothex $::env(LEGEND_BOOT_HEX)}
 set dual 0
 if {[info exists ::env(LEGEND_DUAL)]} {set dual $::env(LEGEND_DUAL)}
+set sdcard 1
+if {[info exists ::env(LEGEND_SD)]} {set sdcard $::env(LEGEND_SD)}
 # (the MAC's transmit side is this repository's corrected copy: the one there counts the
 # inter-frame gap only once after reset, and sends every later frame one byte behind the last)
 file mkdir $out
@@ -35,9 +38,9 @@ read_verilog -sv [list \
     $root/fpga/rtl/legend_uart16550.sv $root/fpga/rtl/legend_plic.sv $root/fpga/rtl/legend_eth.sv \
     $root/fpga/rtl/legend_ram.sv $root/fpga/rtl/legend_cache.sv $root/fpga/rtl/mig_line_adapter.sv $root/fpga/rtl/litedram_line_adapter.sv \
     $root/fpga/rtl/legend64_soc.sv $root/fpga/rtl/legend64_vc707.sv $root/fpga/rtl/legend_sgmii.sv \
-    $root/fpga/rtl/legend_flash.sv $root/fpga/rtl/legend_reconfig.sv \
+    $root/fpga/rtl/legend_flash.sv $root/fpga/rtl/legend_reconfig.sv $root/fpga/rtl/legend_sd.sv \
     $eth/eth_mac_1g.sv $eth/axis_gmii_rx.sv $root/fpga/third_party/verilog-ethernet/axis_gmii_tx.sv $eth/rgmii_lfsr.sv]
-read_verilog [list $eth/liteeth_sgmii_phy.v]
+read_verilog [list $eth/liteeth_sgmii_phy.v $root/fpga/litesdcard/litesdcard_core.v]
 if {$litedram} {
     read_verilog $ldir/gateware/litedram_core.v
     read_xdc $root/fpga/litedram/vc707_ddr3_pins.xdc
@@ -51,7 +54,7 @@ set_property PROCESSING_ORDER LATE [get_files legend64_vc707.xdc]
 
 synth_design -top legend64_vc707 -part xc7vx485tffg1761-2 -verilog_define SYNTHESIS \
     -generic LITEDRAM=1'b$litedram -generic SYS_DIV=$sys_div -generic CLK_HZ=$clk_hz -generic BUILD_ID=32'h$build_id \
-    -generic BOOT_HEX=$boothex -generic DUAL_ISSUE=$dual -generic CACHE_LINES_LOG2=$cache_log2 -generic TLB_ENTRIES=$tlb_entries -generic TX_IFG=$tx_ifg -generic SYNC_CLK=1'b$sync
+    -generic BOOT_HEX=$boothex -generic DUAL_ISSUE=$dual -generic SDCARD=1'b$sdcard -generic CACHE_LINES_LOG2=$cache_log2 -generic TLB_ENTRIES=$tlb_entries -generic TX_IFG=$tx_ifg -generic SYNC_CLK=1'b$sync
 write_checkpoint -force $out/synth.dcp
 report_utilization -file $out/util_synth.rpt
 report_timing_summary -file $out/timing_synth.rpt -max_paths 5
