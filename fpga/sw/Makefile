@@ -24,7 +24,9 @@ $(OUT)/ddr/glue.o: ddr/glue.c
 	@mkdir -p $(OUT)/ddr
 	$(P)gcc $(DDR_CFLAGS) -c $< -o $@
 
-CFLAGS := -march=rv64gc -mabi=lp64d -mcmodel=medany -O2 -static -nostdlib -nostartfiles -ffreestanding -fno-builtin-memcpy -fno-math-errno -Wall
+# SD_DEFS: for another SD host, e.g. "-DLOWRISC_SD -I<lowrisc-chip>/fpga/board/vc707/sw"
+SD_DEFS ?=
+CFLAGS := $(SD_DEFS) -march=rv64gc -mabi=lp64d -mcmodel=medany -O2 -static -nostdlib -nostartfiles -ffreestanding -fno-builtin-memcpy -fno-math-errno -Wall
 $(OUT)/boot.hex: crt0.S monitor.c sdcard.h ../../sw/common/libmin.c link.ld $(DDR_OBJS)
 	@mkdir -p $(OUT)
 	$(P)gcc $(CFLAGS) -T link.ld -Wl,--no-warn-rwx-segments -Wl,--gc-sections -o $(OUT)/boot.elf crt0.S monitor.c ../../sw/common/libmin.c $(DDR_OBJS)

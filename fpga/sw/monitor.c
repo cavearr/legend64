@@ -641,7 +641,11 @@ static void putsize(uint64_t bytes) {
   putdec(bytes); puts_(unit[u]);
 }
 static void wait_ms(unsigned ms) { for (uint64_t t0 = MTIME; MTIME - t0 < (uint64_t)(CLOCK_HZ / 1000) * ms; ) ; }
+#ifdef LOWRISC_SD                  // lowRISC's SD host (lowrisc-chip fpga/board/vc707): its own driver, on the include path
+#include "lowrisc_sd.h"
+#else
 #include "sdcard.h"                // 'c' (and, in the simulation's monitor, 'C'); the Sonata's, unchanged
+#endif
 
 int main(void) {
   LEDS = 1;
