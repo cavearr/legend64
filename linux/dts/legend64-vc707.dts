@@ -8,7 +8,10 @@
  *                 clock changes), default 50 MHz
  *   BOOTARGS      kernel command line, default = NFS root
  *   INITRD_START / INITRD_END   when defined, describe a preloaded initramfs
- *   LEGEND_SD     the SD card slot (build-dtb.sh SD=1); LEGEND_SD_HZ: the card's fastest clock, default 25 MHz
+ *   LEGEND_SD     the SD card slot with LiteX's host (build-dtb.sh SD=1); LEGEND_SD_HZ: the card's fastest
+ *                 clock, default 25 MHz
+ *   LOWRISC_SD    the SD card slot with lowRISC's host (build-dtb.sh SD=lowrisc: the lowrisc-chip VC707 system);
+ *                 LEGEND_SD_HZ: the card's fastest clock, default an eighth of the system clock
  */
 #ifndef TIMEBASE_HZ
 #define TIMEBASE_HZ 50000000
@@ -39,7 +42,7 @@
 #endif
 	};
 
-#ifdef LEGEND_SD
+#if defined(LEGEND_SD) || defined(LOWRISC_SD)
 	/* the core clock, for the SD host's divider (the monitor writes the measured clock here, as in /cpus) */
 	sys_clk: sys-clk {
 		compatible = "fixed-clock";
@@ -152,6 +155,28 @@
 			local-mac-address = [02 00 00 fa b1 e5];
 		};
 
+#ifdef LOWRISC_SD
+		/*
+		 * The SD card slot: lowRISC's SD host (lowrisc-chip fpga/board/vc707: sd_periph.sv), with its
+		 * driver brought to this kernel (lowrisc_sd.c there). Registers at 0x4000_8000, the 4 KiB buffer
+		 * at 0x4000_c000. The slot's detect switch is not connected on this board: the card is polled.
+		 * A kernel given this node must only be started on a bitstream that has the SD host.
+		 */
+		mmc0: mmc@40008000 {
+			compatible = "lowrisc-mmc";
+			reg = <0x0 0x40008000 0x0 0x8000>;
+			clocks = <&sys_clk>;
+			vmmc-supply = <&vreg_mmc>;
+			bus-width = <4>;
+			broken-cd;
+#ifdef LEGEND_SD_HZ
+			max-frequency = <LEGEND_SD_HZ>;
+#endif
+			interrupt-parent = <&plic>;
+			interrupts = <4>;
+		};
+
+#endif
 #ifdef LEGEND_SD
 		/*
 		 * The SD card slot: LiteX's SD host (fpga/rtl/legend_sd.sv, LiteSDCard; fpga/litesdcard/csr.csv),
