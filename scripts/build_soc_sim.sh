@@ -6,6 +6,6 @@ cd "$(dirname "$0")/.."
 # a Verilator built from source under tools/ if there is one (5.032 as packaged faults on some builds)
 V=verilator; [ -x tools/verilator/bin/verilator ] && V=tools/verilator/bin/verilator
 W="-Wno-fatal -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-UNUSED -Wno-UNOPTFLAT -Wno-PINMISSING -Wno-DECLFILENAME -Wno-BLKSEQ -Wno-TIMESCALEMOD -Wno-GENUNNAMED -Wno-INITIALDLY -Wno-VARHIDDEN -Wno-IMPORTSTAR -Wno-UNSIGNED -Wno-CMPCONST -Wno-MULTIDRIVEN -Wno-BLKANDNBLK -Wno-STMTDLY -Wno-INFINITELOOP -Wno-SELRANGE"
-$V --binary -O3 --x-assign 0 --x-initial 0 $W --top-module tb "${@:3}" -Mdir build/sim/$2_obj -o ../$2 $1 \
+$V --binary --timing -O3 --x-assign 0 --x-initial 0 $W --top-module tb "${@:3}" -Mdir build/sim/$2_obj -o ../$2 $1 fpga/tb/mdio_phy_model.sv \
   fpga/rtl/legend64_soc.sv fpga/rtl/legend_cache.sv fpga/rtl/legend_ram.sv fpga/rtl/legend_uart16550.sv fpga/rtl/legend_plic.sv \
-  fpga/rtl/legend_eth.sv fpga/rtl/legend_flash.sv fpga/rtl/litedram_line_adapter.sv rtl/legend64.sv rtl/legend64_rvc.sv rtl/legend64_fpu.sv > build/sim/$2.log 2>&1 || { grep -A6 "%Error" build/sim/$2.log | head -40; exit 1; }
+  fpga/rtl/legend_eth.sv fpga/rtl/legend_mdio.sv fpga/rtl/legend_flash.sv fpga/rtl/litedram_line_adapter.sv rtl/legend64.sv rtl/legend64_rvc.sv rtl/legend64_fpu.sv > build/sim/$2.log 2>&1 || { grep -A6 "%Error" build/sim/$2.log | head -40; exit 1; }

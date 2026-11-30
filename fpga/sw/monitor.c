@@ -393,6 +393,41 @@ static void eth_poll(void) {
 }
 
 // ---------------------------------------------------------------- monitor
+// The PHY's management interface (the MAC's register 0x84): a register of the PHY at an address, or -1 if
+// none answers there.
+#define E_MDIO 0x84
+static int mdio_read(int phy, int reg) {
+  uint32_t v;
+  ETH(E_MDIO) = 1u << 31 | (uint32_t)phy << 21 | (uint32_t)reg << 16;
+  while ((v = ETH(E_MDIO)) >> 31) ;
+  return v & 1u << 29 ? (int)(v & 0xffff) : -1;
+}
+static void mdio_write(int phy, int reg, int val) {
+  ETH(E_MDIO) = 3u << 30 | (uint32_t)phy << 21 | (uint32_t)reg << 16 | (val & 0xffff);
+  while (ETH(E_MDIO) >> 31) ;
+}
+static int phy_addr = -1;
+static void phy_report(void) {
+  if (!(ETH(0x64) & 1 << 5)) return;                    // (a MAC without the interface)
+  phy_addr = -1;
+  for (int a = 0; a < 32 && phy_addr < 0; a++) { int id = mdio_read(a, 2); if (id >= 0 && id != 0xffff) phy_addr = a; }
+  if (phy_addr < 0) { puts_("\n  phy: none answers"); return; }
+  int st = mdio_read(phy_addr, 1); st = mdio_read(phy_addr, 1);      // (link status is latched low: read twice)
+  puts_("\n  phy "); putdec(phy_addr); puts_(": id "); puthex(mdio_read(phy_addr, 2), 4); putch(':'); puthex(mdio_read(phy_addr, 3), 4);
+  puts_(", control "); puthex(mdio_read(phy_addr, 0), 4); puts_(", status "); puthex(st, 4);
+  puts_(st & 4 ? " (link up" : " (link down"); puts_(st & 0x20 ? ", negotiated)" : ", not negotiated)");
+}
+// 'p': the PHY's registers
+static void phy_dump(void) {
+  phy_report(); putch('\n');
+  if (phy_addr < 0) return;
+  for (int r = 0; r < 32; r++) {
+    if (!(r & 7)) { puts_("  "); if (r < 10) putch(' '); putdec(r); putch(':'); }
+    putch(' '); puthex(mdio_read(phy_addr, r), 4);
+    if ((r & 7) == 7) putch('\n');
+  }
+}
+
 static void status(void) {
   uint32_t st = STATUS, es = ETH(E_STATUS);
   puts_("  clock "); putdec(CLOCK_HZ); puts_(CLOCK_MEAS ? " Hz measured (built for " : " Hz (built for ");
@@ -400,6 +435,7 @@ static void status(void) {
   puts_(", DDR3 "); puts_((st >> 16) & 1 ? "calibrated" : "NOT calibrated");
   puts_("\n  ethernet 02:00:00:fa:b1:e5 192.168.1.51, link "); puts_(es & 1 ? "up" : "down");
   puts_(", pcs 0x"); puthex(es >> 16, 4);
+  phy_report();
   {
     unsigned rn = MEM_RD_N, rc = MEM_RD_CYC, wn = MEM_WR_N, wc = MEM_WR_CYC, mx = MEM_MAX;
     puts_("\n  memory: "); putdec(rn); puts_(" line reads, "); putdec(rn ? (10 * (unsigned long)rc / rn) / 10 : 0); puts_(".");
@@ -695,6 +731,7 @@ int main(void) {
     else if (c == 'U') { putch('\n'); loader_seen = 0; tftp_flash(); }
     else if (c == 'R') { putch('\n'); reconfigure(); }
     else if (c == 'L') serial_load();
+    else if (c == 'p') { putch('\n'); phy_dump(); }                       // the Ethernet PHY's registers
     else if (c == 'c') { putch('\n'); sd_report(); }                      // the SD card slot: reads only
 #ifdef SD_WRITE_TEST
     else if (c == 'C') { putch('\n'); sd_write_test(); }

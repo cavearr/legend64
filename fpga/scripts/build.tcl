@@ -35,7 +35,7 @@ set_property board_part xilinx.com:vc707:part0:1.4 [current_project]
 
 read_verilog -sv [list \
     $root/rtl/legend64.sv $root/rtl/legend64_rvc.sv $root/rtl/legend64_fpu.sv \
-    $root/fpga/rtl/legend_uart16550.sv $root/fpga/rtl/legend_plic.sv $root/fpga/rtl/legend_eth.sv \
+    $root/fpga/rtl/legend_uart16550.sv $root/fpga/rtl/legend_plic.sv $root/fpga/rtl/legend_eth.sv $root/fpga/rtl/legend_mdio.sv \
     $root/fpga/rtl/legend_ram.sv $root/fpga/rtl/legend_cache.sv $root/fpga/rtl/mig_line_adapter.sv $root/fpga/rtl/litedram_line_adapter.sv \
     $root/fpga/rtl/legend64_soc.sv $root/fpga/rtl/legend64_vc707.sv $root/fpga/rtl/legend_sgmii.sv \
     $root/fpga/rtl/legend_flash.sv $root/fpga/rtl/legend_reconfig.sv $root/fpga/rtl/legend_sd.sv $root/fpga/rtl/legend_sd_cmd0.sv \

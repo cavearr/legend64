@@ -40,6 +40,13 @@ set_property PACKAGE_PIN AN1 [get_ports sgmii_txn]
 set_property PACKAGE_PIN AM8 [get_ports sgmii_rxp]
 set_property PACKAGE_PIN AM7 [get_ports sgmii_rxn]
 set_property -dict {PACKAGE_PIN AJ33 IOSTANDARD LVCMOS18} [get_ports eth_rst_n]
+# the PHY's management interface (PHY_MDC, PHY_MDIO): 2.5 MHz at most, from registers
+if {[llength [get_ports -quiet phy_mdc]]} {
+    set_property -dict {PACKAGE_PIN AH31 IOSTANDARD LVCMOS18} [get_ports phy_mdc]
+    set_property -dict {PACKAGE_PIN AK33 IOSTANDARD LVCMOS18} [get_ports phy_mdio]
+    set_false_path -to [get_ports {phy_mdc phy_mdio}]
+    set_false_path -from [get_ports phy_mdio]
+}
 
 # The configuration flash (U3, linear BPI, 16 bits wide). bpi_addr[n] is flash pin A<n+1>, net
 # FLASH_A<n>. The two address lines above these (FLASH_A24/A25) are driven by switch SW11 and are

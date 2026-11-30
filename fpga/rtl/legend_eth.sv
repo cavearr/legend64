@@ -23,7 +23,7 @@
 //   0x60 RX_DROPPED  frames dropped, wraps
 //   0x64 FEATURES    (read) bit0 receive checksum, bit1 transmit frames of several descriptors,
 //                    bit2 transmit checksum insertion, bit3 the three receive counters below,
-//                    bit4 the four transmit counters
+//                    bit4 the four transmit counters, bit5 MDIO
 //   0x68 RX_FIFO     frames lost because the receive FIFO was full          (16 bits, wrap)
 //   0x6c RX_BAD      frames the MAC marked bad (FCS error, bad symbol)       (16 bits, wrap)
 //   0x70 RX_LONG     frames over 1518 bytes, discarded                       (16 bits, wrap)
@@ -32,6 +32,10 @@
 //   0x78 TX_DISCARD  frames given up (too long, empty, or transmission switched off part way)
 //   0x7c TX_MAC      frames handed to the MAC, last byte accepted
 //   0x80 TX_PCS      frames the MAC started on its GMII output (counted by the PHY wrapper)
+//   0x84 MDIO        the PHY's management interface (FEATURES bit5; legend_mdio.sv). Write: bit31 set starts
+//                    a frame -- bit30 a write (else a read), bits 25:21 the PHY's address, bits 20:16 the
+//                    register, bits 15:0 the data of a write. Read: bit31 a frame is under way; then bits
+//                    15:0 the data read, bit29 the PHY answered (it took the line in the turnaround)
 //
 // Descriptor, 16 bytes:  +0  u64 buffer physical address
 //                        +8  u32 length, +12 u32 flags (bit0 DONE, written by the hardware)
@@ -176,8 +180,22 @@ module legend_eth #(
     output logic        tx_tlast,
     input  logic        tx_tready,
     input  logic [15:0] tx_pcs_frames,   // on mac_tx_clk: frames started on the GMII output
-    input  logic [15:0] pcs_status
+    input  logic [15:0] pcs_status,
+
+    // the PHY's management interface (the pad's buffer is in the top level)
+    output logic        mdc,
+    output logic        mdio_o,
+    output logic        mdio_oe,
+    input  logic        mdio_i = 1'b1
 );
+  // ------------------------------------------------------------------ the PHY's management interface
+  logic        md_go, md_busy, md_ta;
+  logic [15:0] md_rdata;
+  logic [26:0] md_q;                 // what the frame under way, or the last, was started with
+  legend_mdio u_mdio (
+      .clk, .rst, .go(md_go), .write(md_q[26]), .phy(md_q[25:21]), .reg_no(md_q[20:16]), .wdata(md_q[15:0]),
+      .busy(md_busy), .rdata(md_rdata), .ta_ok(md_ta), .mdc, .mdio_o, .mdio_oe, .mdio_i);
+
   // ------------------------------------------------------------------ registers
   logic        rx_en, tx_en, promisc;
   logic [2:0]  irq_status, irq_enable;
@@ -198,8 +216,9 @@ module legend_eth #(
       rx_en <= 1'b0; tx_en <= 1'b0; promisc <= 1'b0; irq_status <= '0; irq_enable <= '0;
       mac_addr <= '0; rx_base <= '0; tx_base <= '0; rx_size <= 16'd1; tx_size <= 16'd1;
       rx_head <= '0; rx_tail <= '0; tx_head <= '0; tx_tail <= '0; rx_dropped <= '0;
-      link_s <= '0; reg_rdata <= '0;
+      link_s <= '0; reg_rdata <= '0; md_go <= 1'b0;
     end else begin
+      md_go <= 1'b0;
       if (ev_rx)   irq_status[0] <= 1'b1;
       if (ev_tx)   irq_status[1] <= 1'b1;
       if (ev_drop) begin irq_status[2] <= 1'b1; rx_dropped <= rx_dropped + 32'd1; end
@@ -223,6 +242,7 @@ module legend_eth #(
           8'h44: tx_base[63:32]  <= reg_wdata;
           8'h48: tx_size <= reg_wdata[15:0];
           8'h50: tx_tail <= reg_wdata[15:0];
+          8'h84: if (reg_wdata[31] && !md_busy && !md_go) begin md_go <= 1'b1; md_q <= {reg_wdata[30], reg_wdata[25:0]}; end
           default: ;
         endcase
       end
@@ -245,7 +265,8 @@ module legend_eth #(
           8'h4c: reg_rdata <= {16'b0, tx_head};
           8'h50: reg_rdata <= {16'b0, tx_tail};
           8'h60: reg_rdata <= rx_dropped;
-          8'h64: reg_rdata <= 32'h1f;
+          8'h64: reg_rdata <= 32'h3f;
+          8'h84: reg_rdata <= {md_busy || md_go, md_q[26], md_ta, 3'b0, md_q[25:16], md_q[26] ? md_q[15:0] : md_rdata};
           8'h74: reg_rdata <= {16'b0, cnt_txq};
           8'h78: reg_rdata <= {16'b0, cnt_txdisc};
           8'h7c: reg_rdata <= {16'b0, cnt_txmac};

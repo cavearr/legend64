@@ -104,6 +104,8 @@ module legend64_vc707 #(
     input  wire        sgmii_refclk_p,
     input  wire        sgmii_refclk_n,
     output wire        eth_rst_n,
+    output wire        phy_mdc,         // the PHY's management interface (U50, at address 7)
+    inout  wire        phy_mdio,
 
     // the configuration flash (linear BPI, 16 bits wide). The two address lines above these
     // belong to switch SW11, which picks one of four 32 MiB images.
@@ -261,6 +263,7 @@ module legend64_vc707 #(
 
   // ------------------------------------------------------------------ the system
   wire [7:0]  soc_led;
+  wire        mdio_o, mdio_oe, mdio_i;
   wire [15:0] fl_dq_i, fl_dq_o;
   wire        fl_dq_t, reconfig;
   // the core clock, measured against the memory controller's clock: the 200 MHz board clock
@@ -348,10 +351,13 @@ module legend64_vc707 #(
       .mac_clk(eth_rx_clk), .mac_rst(eth_rx_rst), .mac_tx_clk(eth_tx_clk), .mac_tx_rst(eth_tx_rst), .tx_pcs_frames,
       .rx_tdata, .rx_tvalid, .rx_tlast, .rx_tuser, .tx_tdata, .tx_tvalid, .tx_tlast, .tx_tready,
       .pcs_status(pcspma_status),
+      .mdc(phy_mdc), .mdio_o(mdio_o), .mdio_oe(mdio_oe), .mdio_i(mdio_i),
       .fl_addr(bpi_addr), .fl_dq_i, .fl_dq_o, .fl_dq_t, .fl_ce_n(bpi_ce_n), .fl_oe_n(bpi_oe_n),
       .fl_we_n(bpi_we_n), .fl_adv_n(bpi_adv_n), .reconfig
   );
 
+  // (an explicit buffer: the open flow's synthesis does not make one from a tristate assignment)
+  IOBUF u_iobuf_mdio (.IO(phy_mdio), .I(mdio_o), .T(!mdio_oe), .O(mdio_i));
   genvar gi;
   generate
     for (gi = 0; gi < 16; gi = gi + 1) begin : g_dq

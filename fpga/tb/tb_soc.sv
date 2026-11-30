@@ -30,8 +30,17 @@ module tb #(
       .uart_tx, .uart_rx(1'b1), .led, .dip(8'h00), .btn(5'h0),
       .mac_clk, .mac_rst(rst), .mac_tx_clk(mac_clk), .mac_tx_rst(rst), .tx_pcs_frames(16'h0), .rx_tdata, .rx_tvalid, .rx_tlast, .rx_tuser(1'b0),
       .tx_tdata, .tx_tvalid, .tx_tlast, .tx_tready, .pcs_status(16'h0c03),
+      .mdc, .mdio_o(m_o), .mdio_oe(m_oe), .mdio_i(m_line),
       .fl_addr(), .fl_dq_i(16'hffff), .fl_dq_o(), .fl_dq_t(), .fl_ce_n(), .fl_oe_n(), .fl_we_n(), .fl_adv_n(), .reconfig()
   );
+
+  // ---------------------------------------------------------------- the PHY's management interface
+  // a PHY model at address 7 (the VC707's); the monitor must find it and print its identifier
+  wire mdc, m_o, m_oe, p_o, p_oe;
+  wire m_line = m_oe ? m_o : p_oe ? p_o : 1'b1;
+  int  m_both = 0;
+  always @(posedge clk) if (m_oe && p_oe) m_both++;
+  mdio_phy_model #(.ADDR(5'd7)) phy (.mdc, .mdio_i(m_line), .mdio_o(p_o), .mdio_oe(p_oe));
 
   // ---------------------------------------------------------------- memory
   logic [511:0] lines[int];
@@ -53,10 +62,13 @@ module tb #(
   end
 
   // ---------------------------------------------------------------- console
-  bit prompt = 0;
+  bit prompt = 0, phy_seen = 0;
+  string line = "";
   always @(posedge clk) if (dut.u_uart.wr_thr) begin
     $write("%c", dut.u_uart.wdata);
     if (dut.u_uart.wdata == ">") prompt <= 1;
+    if (dut.u_uart.wdata == 8'h0a) line = ""; else if (dut.u_uart.wdata != 8'h0d) line = {line, string'(dut.u_uart.wdata)};
+    if (line == "  phy 7: id 0141:0cc2, control 1140, status 796d (link up, negotiated)") phy_seen = 1;
   end
 
   // ---------------------------------------------------------------- Ethernet peer
@@ -114,6 +126,9 @@ module tb #(
              got.size(), {got[36], got[37]}, got[42], got[43], got[44], got[45], got[46], got[50]);
     if (got.size() != 66 || got[46] != 8'h81 || got[50] != 7) errors++;
     repeat (2000) @(posedge clk);
+    $display("@@ phy: %s (the monitor's line %s; model: %0d reads, %0d frames for other addresses, %0d errors; two driving for %0d clocks)",
+             (phy_seen && phy.errors == 0 && m_both == 0) ? "PASS" : "FAIL", phy_seen ? "seen" : "NOT seen", phy.n_reads, phy.n_other, phy.errors, m_both);
+    if (!phy_seen || phy.errors != 0 || m_both != 0) errors++;
     $display("@@ done: errors=%0d cycles=%0d line reads=%0d line writes=%0d", errors, cycles, reads, writes);
     $finish;
   end
