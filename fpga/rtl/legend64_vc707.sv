@@ -69,7 +69,8 @@ module legend64_vc707 #(
     parameter bit          LATE_ALU         = 1'b1,  // with DUAL_ISSUE: see legend64
     parameter bit          LINKED_MEM       = 1'b1,  // with DUAL_ISSUE: see legend64
     parameter bit          SDCARD           = 1'b1,  // the SD card slot (legend_sd.sv); 0: its pins are left alone
-    parameter bit          SD_DET_HIGH      = 1'b0   // SDIO_SDDET is high with a card in the slot (else low)
+    parameter bit          SD_DET_HIGH      = 1'b1,  // SDIO_SDDET is high with a card in the slot (as it is on this board)
+    parameter bit          SD_DEBUG         = 1'b0   // the switch register (0x2000_0004) reads the card's lines instead
 ) (
     input  wire        sys_clk_p,
     input  wire        sys_clk_n,
@@ -283,6 +284,7 @@ module legend64_vc707 #(
   wire         sd_ack, sd_irq, sd_x_req, sd_x_we, sd_x_gnt, sd_x_rvalid;
   wire [29:0]  sd_x_addr;
   wire [7:0]   sd_x_be;
+  wire [7:0]   sd_dbg;       // SD_DEBUG: {data lines held, card detect pin, command line, data lines 3:0, 1}
   generate if (SDCARD) begin : g_sd
     wire [3:0] sd_dat_o, sd_dat_i;
     wire       sd_cmd_o, sd_cmd_oe, sd_cmd_i, sd_dat_oe;
@@ -294,11 +296,17 @@ module legend64_vc707 #(
         .x_gnt(sd_x_gnt), .x_rvalid(sd_x_rvalid), .x_rdata(sd_x_rdata),
         .sd_clk(sdio_clk), .sd_cmd_o(sd_cmd_o), .sd_cmd_oe(sd_cmd_oe), .sd_cmd_i(sd_cmd_i),
         .sd_dat_o(sd_dat_o), .sd_dat_oe(sd_dat_oe), .sd_dat_i(sd_dat_i), .sd_cd_n(sdio_det ^ SD_DET_HIGH));
+    // the data lines are held high through CMD0 (legend_sd_cmd0.sv: the level shifter)
+    wire       sd_hold;
+    legend_sd_cmd0 u_cmd0 (.clk(clk_sys), .rst(rst_sys), .cmd_o(sd_cmd_o), .cmd_oe(sd_cmd_oe),
+                           .dat_o(sd_dat_o), .dat_oe(sd_dat_oe), .hold(sd_hold));
     IOBUF u_iobuf_sdcmd (.IO(sdio_cmd), .I(sd_cmd_o), .T(!sd_cmd_oe), .O(sd_cmd_i));
     for (genvar si = 0; si < 4; si = si + 1) begin : g_sdd
-      IOBUF u_iobuf (.IO(sdio_dat[si]), .I(sd_dat_o[si]), .T(!sd_dat_oe), .O(sd_dat_i[si]));
+      IOBUF u_iobuf (.IO(sdio_dat[si]), .I(sd_dat_o[si] || (sd_hold && !sd_dat_oe)), .T(!(sd_dat_oe || sd_hold)), .O(sd_dat_i[si]));
     end
+    assign sd_dbg = {sd_hold, sdio_det, sd_cmd_i, sd_dat_i, 1'b1};
   end else begin : g_nosd
+    assign sd_dbg = 8'h00;
     assign sd_ack = 1'b0; assign sd_q = 64'h0; assign sd_irq = 1'b0;
     assign sd_x_req = 1'b0; assign sd_x_we = 1'b0; assign sd_x_addr = 30'h0; assign sd_x_wdata = 64'h0; assign sd_x_be = 8'h0;
     assign sdio_clk = 1'b0;
@@ -316,7 +324,7 @@ module legend64_vc707 #(
       .ext_irq(1'b0), .ext_irq2(sd_irq),
       .x_req(sd_x_req), .x_we(sd_x_we), .x_addr(sd_x_addr), .x_wdata(sd_x_wdata), .x_be(sd_x_be),
       .x_gnt(sd_x_gnt), .x_rvalid(sd_x_rvalid), .x_rdata(sd_x_rdata),
-      .uart_tx(UART_TX), .uart_rx(UART_RX), .led(soc_led), .dip(GPIO_DIP_SW), .btn(GPIO_SW),
+      .uart_tx(UART_TX), .uart_rx(UART_RX), .led(soc_led), .dip(SD_DEBUG ? sd_dbg : GPIO_DIP_SW), .btn(GPIO_SW),
       .mac_clk(eth_rx_clk), .mac_rst(eth_rx_rst), .mac_tx_clk(eth_tx_clk), .mac_tx_rst(eth_tx_rst), .tx_pcs_frames,
       .rx_tdata, .rx_tvalid, .rx_tlast, .rx_tuser, .tx_tdata, .tx_tvalid, .tx_tlast, .tx_tready,
       .pcs_status(pcspma_status),

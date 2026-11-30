@@ -38,7 +38,7 @@ read_verilog -sv [list \
     $root/fpga/rtl/legend_uart16550.sv $root/fpga/rtl/legend_plic.sv $root/fpga/rtl/legend_eth.sv \
     $root/fpga/rtl/legend_ram.sv $root/fpga/rtl/legend_cache.sv $root/fpga/rtl/mig_line_adapter.sv $root/fpga/rtl/litedram_line_adapter.sv \
     $root/fpga/rtl/legend64_soc.sv $root/fpga/rtl/legend64_vc707.sv $root/fpga/rtl/legend_sgmii.sv \
-    $root/fpga/rtl/legend_flash.sv $root/fpga/rtl/legend_reconfig.sv $root/fpga/rtl/legend_sd.sv \
+    $root/fpga/rtl/legend_flash.sv $root/fpga/rtl/legend_reconfig.sv $root/fpga/rtl/legend_sd.sv $root/fpga/rtl/legend_sd_cmd0.sv \
     $eth/eth_mac_1g.sv $eth/axis_gmii_rx.sv $root/fpga/third_party/verilog-ethernet/axis_gmii_tx.sv $eth/rgmii_lfsr.sv]
 read_verilog [list $eth/liteeth_sgmii_phy.v $root/fpga/litesdcard/litesdcard_core.v]
 if {$litedram} {
@@ -54,7 +54,7 @@ set_property PROCESSING_ORDER LATE [get_files legend64_vc707.xdc]
 
 synth_design -top legend64_vc707 -part xc7vx485tffg1761-2 -verilog_define SYNTHESIS \
     -generic LITEDRAM=1'b$litedram -generic SYS_DIV=$sys_div -generic CLK_HZ=$clk_hz -generic BUILD_ID=32'h$build_id \
-    -generic BOOT_HEX=$boothex -generic DUAL_ISSUE=$dual -generic SDCARD=1'b$sdcard -generic CACHE_LINES_LOG2=$cache_log2 -generic TLB_ENTRIES=$tlb_entries -generic TX_IFG=$tx_ifg -generic SYNC_CLK=1'b$sync
+    -generic BOOT_HEX=$boothex -generic DUAL_ISSUE=$dual -generic SDCARD=1'b$sdcard -generic SD_DEBUG=1'b[expr {[info exists ::env(LEGEND_SD_DEBUG)] ? $::env(LEGEND_SD_DEBUG) : 0}] -generic CACHE_LINES_LOG2=$cache_log2 -generic TLB_ENTRIES=$tlb_entries -generic TX_IFG=$tx_ifg -generic SYNC_CLK=1'b$sync
 write_checkpoint -force $out/synth.dcp
 report_utilization -file $out/util_synth.rpt
 report_timing_summary -file $out/timing_synth.rpt -max_paths 5

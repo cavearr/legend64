@@ -45,9 +45,13 @@ module tb #(
   wire         s_clk, s_cmd_o, s_cmd_oe, s_dat_oe, c_cmd_o, c_cmd_oe;
   wire [3:0]   s_dat_o, c_dat_o, c_dat_oe, s_dat;
   wire         s_cmd = s_cmd_oe ? s_cmd_o : c_cmd_oe ? c_cmd_o : 1'b1;
+  wire         s_hold;       // the data lines held high through CMD0, as the top level does
   for (genvar gi = 0; gi < 4; gi++) begin : g_sdat
-    assign s_dat[gi] = s_dat_oe ? s_dat_o[gi] : c_dat_oe[gi] ? c_dat_o[gi] : 1'b1;
+    assign s_dat[gi] = s_dat_oe ? s_dat_o[gi] : s_hold ? 1'b1 : c_dat_oe[gi] ? c_dat_o[gi] : 1'b1;
   end
+  legend_sd_cmd0 u_cmd0 (.clk, .rst, .cmd_o(s_cmd_o), .cmd_oe(s_cmd_oe), .dat_o(s_dat_o), .dat_oe(s_dat_oe), .hold(s_hold));
+  int          hold_both = 0, holds = 0;   // clocks in which the hold and the card both drove a data line; times held
+  always @(posedge clk) begin if (s_hold && c_dat_oe != 0) hold_both++; if (s_hold && !$past(s_hold)) holds++; end
   bit          s_cd_n = 0;
 
   legend_sd u_sd (
@@ -165,6 +169,7 @@ module tb #(
              sd_rep_ok ? "OK" : "FAILED", sd_wr_ok ? "OK" : "FAILED", e_mem, sd.n_cmd, sd.n_cmd_crc, sd.n_unknown, sd.n_range, sd.n_dat_crc,
              sd.n_rd_blocks, sd.n_wr_blocks, sd.n_stop, sd_both);
     if ($value$plusargs("sdout=%s", sdfile)) sd.save(sdfile);
+    $display("@@ data lines held through CMD0 %0d times, with the card driving for %0d clocks%s", holds, hold_both, (holds == 0 || hold_both != 0) ? ": FAIL" : "");
     $display("@@ done: cycles=%0d line reads=%0d line writes=%0d", cycles, reads, writes);
     $finish;
     end
