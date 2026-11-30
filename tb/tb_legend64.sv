@@ -20,7 +20,7 @@ module tb;
   logic [63:0] tr_pc, tr_wdata;
   logic [31:0] tr_insn;
   logic [4:0]  tr_rd;
-  logic        tr_trap, tr_trap_late, trap_pending = 0;
+  logic        tr_trap, tr_trap_late, trap_pending = 0, trap_dump = 0;
   logic [63:0] tr_cause, tr_epc, tr_tval, pend_cause, pend_epc, pend_tval;
   logic        msip = 0;
   logic [63:0] mtime = 0, mtimecmp = '1;
@@ -41,7 +41,7 @@ module tb;
   localparam int AW = 21;  // 64-bit words
   logic [63:0] memory[1 << AW];
   longint cycles = 0, retired = 0, max_cycles = 500_000_000;
-  bit jitter, quiet;
+  bit jitter, quiet, vdebug;
   int ilat = 0, dlat = 0;
   int trace_fd = 0;
   string hex, trace_file;
@@ -91,12 +91,34 @@ module tb;
     void'($value$plusargs("ilat=%d", ilat));
     void'($value$plusargs("dlat=%d", dlat));
     quiet  = $test$plusargs("quiet");
+    vdebug = $test$plusargs("vdebug");
     void'($value$plusargs("max_cycles=%d", max_cycles));
     void'($value$plusargs("tohost=%h", tohost_addr));
     if ($value$plusargs("trace=%s", trace_file)) trace_fd = $fopen(trace_file, "w");
     repeat (10) @(posedge clk);
     rst_n <= 1;
   end
+
+  // The vector state, written to the trace whenever it has changed: after the instruction that
+  // retired, or after a trap (a vector load or store that stops at a page fault has written the
+  // elements before it).
+  localparam int VLEN = 128;
+  logic [VLEN-1:0] vprev[32];
+  logic [95:0]     cprev = '1;
+  initial for (int i = 0; i < 32; i++) vprev[i] = '0;
+  task automatic dump_vec();
+    logic [95:0] c;
+    for (int i = 0; i < 32; i++) if (uut.g_vec.u_vec.vshadow[i] != vprev[i]) begin
+      $fwrite(trace_fd, "V %0d %032x\n", i, uut.g_vec.u_vec.vshadow[i]);
+      vprev[i] = uut.g_vec.u_vec.vshadow[i];
+    end
+    c = {31'b0, uut.vill, 7'b0, uut.vxsat, 8'(uut.vtype), 16'(uut.vl), 16'(uut.vstart), 14'b0, uut.vxrm};
+    if (c != cprev) begin
+      // vl, vtype, vstart, vxsat, vxrm
+      $fwrite(trace_fd, "C %x %x%014x %x %x %x\n", uut.vl, {uut.vill, 7'b0}, 56'(uut.vtype), uut.vstart, uut.vxsat, uut.vxrm);
+      cprev = c;
+    end
+  endtask
 
   // bus models
   logic        i_gnt_q = 1, d_gnt_q = 1, i_pend = 0, d_pend = 0;
@@ -149,21 +171,31 @@ module tb;
       end
     end
 
+    trap_dump <= 0;
+    if (trap_dump && trace_fd != 0) dump_vec();
     if (tr_valid) begin
       retired <= retired + 1;
       if (trace_fd != 0) begin
         if (tr_wen)       $fwrite(trace_fd, "%016x %08x x%0d %016x\n", tr_pc, tr_insn, tr_rd, tr_wdata);
         else if (tr_fwen) $fwrite(trace_fd, "%016x %08x f%0d %016x\n", tr_pc, tr_insn, tr_rd, tr_wdata);
         else              $fwrite(trace_fd, "%016x %08x\n", tr_pc, tr_insn);
+        // a trap waiting behind this instruction (a load: it changes no vector state) has
+        // already done what it does to the vector state, which is written out after its line
         if (trap_pending) $fwrite(trace_fd, "T %016x %016x %016x\n", pend_epc, pend_cause, pend_tval);
+        dump_vec();
       end
       trap_pending <= 0;
     end
     // a trap is reported after any older instruction that has not retired yet
     if (tr_trap) begin
       if (tr_trap_late) begin trap_pending <= 1; pend_cause <= tr_cause; pend_epc <= tr_epc; pend_tval <= tr_tval; end
-      else if (trace_fd != 0) $fwrite(trace_fd, "T %016x %016x %016x\n", tr_epc, tr_cause, tr_tval);
+      else if (trace_fd != 0) begin
+        $fwrite(trace_fd, "T %016x %016x %016x\n", tr_epc, tr_cause, tr_tval);
+        trap_dump <= 1;   // vstart changes with the trap: written out in the next cycle
+      end
     end
+    if (vdebug && uut.g_vec.u_vec.w_be != 0) $display("%0d vw ad=%h be=%h d=%h st=%0d idx3=%0d", cycles, uut.g_vec.u_vec.w_ad, uut.g_vec.u_vec.w_be, uut.g_vec.u_vec.w_d, uut.g_vec.u_vec.state, uut.g_vec.u_vec.idx3);
+    if (vdebug && uut.v_start && !uut.v_busy) $display("%0d vstart pc=%h insn=%h vl=%0d vtype=%h vstart=%0d", cycles, uut.ir_pc, uut.ir, uut.vl, uut.vtype, uut.vstart);
     if (cycles > max_cycles) finish_sim(64'hffff_fffe, "timeout");
   end
 endmodule

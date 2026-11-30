@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // legend64: an RV64GC core (RV64IMAFDC + Zicsr + Zifencei) with machine, supervisor and user
-// modes and Sv39 virtual memory.
+// modes and Sv39 virtual memory, and optionally the vector extension (RVV: legend64_vec.sv).
 //
 // Pipeline:
 //   F  issue an instruction address. The page being fetched from is held, translated, in a
@@ -18,8 +18,8 @@
 //      the cycle after it: nothing in X reaches the fetch address combinationally.
 //   M  load data returns; the integer or floating-point register file is written
 //
-// Multiply (2 cycles), divide (66), atomics and sequenced floating-point operations hold the
-// instruction in X. A hardware page-table walker refills the two 8-entry TLBs through the data
+// Multiply (2 cycles), divide (66), atomics, sequenced floating-point operations and vector
+// instructions hold the instruction in X. A hardware page-table walker refills the two 8-entry TLBs through the data
 // port. Accessed/dirty bits are not written by hardware: a clear A bit, or a store through a
 // clear D bit, raises a page fault. ASIDs are not implemented (satp.ASID reads zero), so every
 // satp write and every sfence.vma flushes both TLBs.
@@ -92,7 +92,9 @@ endmodule
 module legend64 #(
     parameter logic [63:0] RESET_PC = 64'h0000_0000_8000_0000,
     parameter int unsigned BHT_BITS = 9,
-    parameter int          TLB_ENTRIES = 8      // each of the two TLBs; a power of two
+    parameter int          TLB_ENTRIES = 8,     // each of the two TLBs; a power of two
+    parameter bit          RVV = 1'b1,          // the vector extension
+    parameter int          VLEN = 128           // bits in a vector register: a power of two, at least 128
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -184,8 +186,27 @@ module legend64 #(
   logic [43:0] satp_ppn;
   logic [4:0]  fflags;
   logic [2:0]  frm;
+  // vector state
+  localparam int VLW = $clog2(VLEN);
+  logic [1:0]     mstatus_vs;
+  logic           vill, vxsat;
+  logic [7:0]     vtype;
+  logic [VLW:0]   vl;
+  logic [VLW-1:0] vstart;
+  logic [1:0]     vxrm;
   logic        resv_valid;
   logic [63:0] resv_addr;
+
+  // the vector unit
+  logic           v_start, v_busy, v_done, v_trap, v_trap_ill, v_xwen, v_fwen, v_set_vl, v_set_vtype, v_new_vill,
+                  v_vxsat, v_dirty, v_mem_req, v_mem_we, v_mem_gnt, v_fp_start, v_fp_accept;
+  logic [VLW-1:0] v_trap_vstart;
+  logic [VLW:0]   v_new_vl;
+  logic [7:0]     v_new_vtype, v_mem_be;
+  logic [4:0]     v_fflags;
+  logic [63:0]    v_xres, v_mem_addr, v_mem_wdata, v_fp_a, v_fp_b, v_fp_c, v_fp_x;
+  logic [31:0]    v_fp_insn;
+  logic [2:0]     v_fp_rm;
 
   // ------------------------------------------------------------------ X: decode
   logic [6:0] opcode;
@@ -216,8 +237,15 @@ module legend64 #(
   assign op_miscmem = opcode == 7'b0001111;
   assign op_system  = opcode == 7'b1110011;
   assign op_amo     = opcode == 7'b0101111;
-  assign op_loadfp  = opcode == 7'b0000111;
-  assign op_storefp = opcode == 7'b0100111;
+  // the vector unit's loads and stores share these opcodes: the width field tells them apart
+  logic vwidth, op_vec, v_ldst, is_v, vs_on;
+  assign vwidth     = f3 == 3'b000 || (f3[2] && f3[1:0] != 2'b00);
+  assign op_loadfp  = opcode == 7'b0000111 && !vwidth;
+  assign op_storefp = opcode == 7'b0100111 && !vwidth;
+  assign op_vec     = opcode == 7'b1010111;
+  assign v_ldst     = (opcode == 7'b0000111 || opcode == 7'b0100111) && vwidth;
+  assign is_v       = op_vec || v_ldst;
+  assign vs_on      = RVV && mstatus_vs != 2'b00;
   assign op_fma     = opcode[6:4] == 3'b100 && opcode[1:0] == 2'b11;
   assign op_fp      = opcode == 7'b1010011;
 
@@ -398,7 +426,7 @@ module legend64 #(
   assign d_noncanon = ea[63:39] != {25{ea[38]}};
   assign d_is_store = op_store || op_storefp || is_sc || is_amo_rmw;
   assign d_u_ok     = eff_priv == PRV_U ? dtlb_perm[3] : (!dtlb_perm[3] || mstatus_sum);
-  assign d_perm_ok  = d_u_ok && (d_is_store ? (dtlb_perm[1] && dtlb_perm[4])
+  assign d_perm_ok  = d_u_ok && ((v_busy ? v_mem_we : d_is_store) ? (dtlb_perm[1] && dtlb_perm[4])
                                             : (dtlb_perm[0] || (mstatus_mxr && dtlb_perm[2])));
   assign d_paddr    = d_xlate ? {8'b0, dtlb_ppn, ea[11:0]} : ea;
 
@@ -412,7 +440,12 @@ module legend64 #(
   assign ea_low  = {1'b0, rs1v[11:0]} + {1'b0, (op_store || op_storefp) ? imm_s[11:0] : imm_i[11:0]};
   assign d_cross = !op_amo && (ea_low[12] ^ ir[31]);
   assign d_lk_ok = !d_cross || d_retry;
-  assign d_vpn   = d_retry ? ea_page : rs1v[38:12];
+  assign d_vpn   = v_busy ? v_mem_addr[38:12] : d_retry ? ea_page : rs1v[38:12];
+  // an access of the vector unit: its address comes from a register of the unit
+  logic        v_noncanon, v_plain;
+  logic [63:0] v_paddr;
+  assign v_noncanon = v_mem_addr[63:39] != {25{v_mem_addr[38]}};
+  assign v_paddr    = d_xlate ? {8'b0, dtlb_ppn, v_mem_addr[11:0]} : v_mem_addr;
 
   legend64_tlb #(.N(TLB_ENTRIES)) u_dtlb (
       .clk, .flush(tlb_flush), .vpn(d_vpn), .hit(dtlb_hit), .ppn(dtlb_ppn), .perm(dtlb_perm),
@@ -444,10 +477,10 @@ module legend64 #(
   logic [63:0] csr_rdata, csr_wdata, csr_src, mstatus_r, sstatus_r, mip_r, mie_r, mideleg_r, satp_r;
   logic        csr_exists, csr_write, csr_legal;
   assign csr_addr  = ir[31:20];
-  assign mstatus_r = {mstatus_fs == 2'b11, 27'b0, 2'b10, 2'b10, 9'b0, mstatus_tsr, mstatus_tw, mstatus_tvm,
-                      mstatus_mxr, mstatus_sum, mstatus_mprv, 2'b0, mstatus_fs, mstatus_mpp, 2'b0,
+  assign mstatus_r = {mstatus_fs == 2'b11 || mstatus_vs == 2'b11, 27'b0, 2'b10, 2'b10, 9'b0, mstatus_tsr, mstatus_tw, mstatus_tvm,
+                      mstatus_mxr, mstatus_sum, mstatus_mprv, 2'b0, mstatus_fs, mstatus_mpp, mstatus_vs,
                       mstatus_spp, mstatus_mpie, 1'b0, mstatus_spie, 1'b0, mstatus_mie, 1'b0, mstatus_sie, 1'b0};
-  assign sstatus_r = mstatus_r & 64'h8000_0003_000d_e122;
+  assign sstatus_r = mstatus_r & 64'h8000_0003_000d_e722;
   assign mip_r     = {52'b0, irq_m_ext, 1'b0, mip_seip | irq_s_ext, 1'b0, irq_m_timer, 1'b0, mip_stip, 1'b0,
                       irq_m_soft, 1'b0, mip_ssip, 1'b0};
   assign mie_r     = {52'b0, mie_meie, 1'b0, mie_seie, 1'b0, mie_mtie, 1'b0, mie_stie, 1'b0, mie_msie, 1'b0, mie_ssie, 1'b0};
@@ -460,6 +493,13 @@ module legend64 #(
       12'h001: begin csr_rdata = {59'b0, fflags};      csr_exists = fs_on; end
       12'h002: begin csr_rdata = {61'b0, frm};         csr_exists = fs_on; end
       12'h003: begin csr_rdata = {56'b0, frm, fflags}; csr_exists = fs_on; end
+      12'h008: begin csr_rdata = 64'(vstart);          csr_exists = vs_on; end
+      12'h009: begin csr_rdata = {63'b0, vxsat};       csr_exists = vs_on; end
+      12'h00a: begin csr_rdata = {62'b0, vxrm};        csr_exists = vs_on; end
+      12'h00f: begin csr_rdata = {61'b0, vxrm, vxsat}; csr_exists = vs_on; end
+      12'hc20: begin csr_rdata = 64'(vl);              csr_exists = vs_on; end
+      12'hc21: begin csr_rdata = {vill, 55'b0, vtype}; csr_exists = vs_on; end
+      12'hc22: begin csr_rdata = 64'(VLEN / 8);        csr_exists = vs_on; end
       12'h100: csr_rdata = sstatus_r;
       12'h104: csr_rdata = mie_r & mideleg_r;
       12'h105: csr_rdata = stvec;
@@ -472,7 +512,7 @@ module legend64 #(
       12'h144: csr_rdata = mip_r & mideleg_r;
       12'h180: begin csr_rdata = satp_r; csr_exists = !(priv == PRV_S && mstatus_tvm); end
       12'h300: csr_rdata = mstatus_r;
-      12'h301: csr_rdata = 64'h8000_0000_0014_112d;   // RV64 ACDFIMSU
+      12'h301: csr_rdata = RVV ? 64'h8000_0000_0034_112d : 64'h8000_0000_0014_112d;   // RV64 ACDFIMSU, V
       12'h302: csr_rdata = {48'b0, medeleg};
       12'h303: csr_rdata = mideleg_r;
       12'h304: csr_rdata = mie_r;
@@ -538,6 +578,8 @@ module legend64 #(
       end
       if (op_loadfp || op_storefp) legal = fs_on && f3[2:1] == 2'b01;
       if (fp_any) legal = fp_legal;
+      // the vector unit itself finds what is reserved, and answers with a trap
+      if (is_v) legal = vs_on;
     end
   end
 
@@ -547,10 +589,37 @@ module legend64 #(
   logic [4:0]  fpu_flags;
   legend64_fpu u_fpu (
       .clk, .rst_n,
-      .start(fpu_start), .accept(x_done), .insn(ir),
-      .a_in(fa), .b_in(fb), .c_in(fc), .x_i(rs1v), .rm(rm_eff),
+      .start(fpu_start || v_fp_start), .accept(v_busy ? v_fp_accept : x_done), .insn_i(v_busy ? v_fp_insn : ir),
+      .a_in(v_busy ? v_fp_a : fa), .b_in(v_busy ? v_fp_b : fb), .c_in(v_busy ? v_fp_c : fc),
+      .x_i(v_busy ? v_fp_x : rs1v), .rm_i(v_busy ? v_fp_rm : rm_eff),
       .busy(fpu_busy), .done(fpu_done), .result(fpu_result), .flags(fpu_flags)
   );
+
+  // ------------------------------------------------------------------ vector unit
+  logic x_trap_k;
+  if (RVV) begin : g_vec
+    legend64_vec #(.VLEN(VLEN)) u_vec (
+        .clk, .rst_n,
+        .start(v_start), .kill(x_trap_k), .accept(x_done), .insn(ir),
+        .x1_i(rs1v), .x2_i(rs2v), .f1_i(fa), .fs_on, .frm,
+        .vill, .vtype, .vl, .vstart, .vxrm,
+        .busy(v_busy), .done(v_done), .trap(v_trap), .trap_ill(v_trap_ill), .trap_vstart(v_trap_vstart),
+        .x_wen(v_xwen), .f_wen(v_fwen), .xres(v_xres),
+        .set_vl(v_set_vl), .new_vl(v_new_vl), .set_vtype(v_set_vtype), .new_vill(v_new_vill), .new_vtype(v_new_vtype),
+        .vxsat_set(v_vxsat), .fflags_set(v_fflags), .dirty(v_dirty),
+        .mem_req(v_mem_req), .mem_we(v_mem_we), .mem_addr(v_mem_addr), .mem_wdata(v_mem_wdata), .mem_be(v_mem_be),
+        .mem_gnt(v_mem_gnt), .mem_rvalid(dmem_rvalid), .mem_rdata(dmem_rdata), .mem_fault(d_ptw_fault),
+        .fp_start(v_fp_start), .fp_accept(v_fp_accept), .fp_insn(v_fp_insn),
+        .fp_a(v_fp_a), .fp_b(v_fp_b), .fp_c(v_fp_c), .fp_x(v_fp_x), .fp_rm(v_fp_rm),
+        .fp_done(fpu_done), .fp_result(fpu_result), .fp_flags(fpu_flags)
+    );
+  end else begin : g_novec
+    assign {v_busy, v_done, v_trap, v_trap_ill, v_xwen, v_fwen, v_set_vl, v_set_vtype, v_new_vill, v_vxsat, v_dirty,
+            v_mem_req, v_mem_we, v_fp_start, v_fp_accept} = '0;
+    assign v_trap_vstart = '0; assign v_new_vl = '0; assign v_new_vtype = '0; assign v_mem_be = '0; assign v_fflags = '0;
+    assign v_xres = '0; assign v_mem_addr = '0; assign v_mem_wdata = '0;
+    assign v_fp_a = '0; assign v_fp_b = '0; assign v_fp_c = '0; assign v_fp_x = '0; assign v_fp_insn = '0; assign v_fp_rm = '0;
+  end
 
   // ------------------------------------------------------------------ X: interrupts and traps
   logic        x_exec, x_first, m_free, irq_take, x_exc, x_trap, x_redirect, trap_to_s;
@@ -558,7 +627,7 @@ module legend64 #(
   logic [3:0]  irq_code;
   assign m_free  = !m_valid || !m_load || dmem_rvalid;
   assign x_exec  = ir_valid && !x_hazard;
-  assign x_first = x_exec && x_state == X_IDLE && !fpu_busy;   // nothing started yet for this instruction
+  assign x_first = x_exec && x_state == X_IDLE && !fpu_busy && !v_busy;   // nothing started yet for this instruction
 
   assign irq_pend = mip_r & mie_r;
   assign irq_m    = irq_pend & ~mideleg_r;
@@ -583,18 +652,25 @@ module legend64 #(
   // address, a permission the entry does not give, or a failed walk) sets d_ptw_fault, and the
   // instruction, still in X, traps in the next. So no trap waits for the data TLB.
   logic d_fault_now;
-  assign d_fault_now = x_first && !irq_take && x_ok && x_mem_use && !ea_misaligned && d_xlate &&
-                       (d_noncanon || (d_lk_ok && dtlb_hit && !d_perm_ok)) && !d_ptw_fault;
+  logic x_macc;   // a scalar instruction is trying a data access
+  assign x_macc = x_first && !irq_take && x_ok && x_mem_use && !ea_misaligned;
+  assign d_fault_now = d_xlate && !d_ptw_fault &&
+                       ((x_macc && (d_noncanon || (d_lk_ok && dtlb_hit && !d_perm_ok))) ||
+                        (v_mem_req && (v_noncanon || (dtlb_hit && !d_perm_ok))));
   assign exc_dpf   = x_ok && x_mem_use && !ea_misaligned && d_xlate && d_ptw_fault;
-  assign x_exc  = x_first && !irq_take && (ir_flt != 2'd0 || !legal || is_ecall || is_ebreak || exc_misaligned || exc_dpf);
+  // the vector unit asks for its traps itself, from a register: an encoding it found reserved, or a
+  // page fault in the middle of the instruction
+  assign x_exc  = (x_first && !irq_take && (ir_flt != 2'd0 || !legal || is_ecall || is_ebreak || exc_misaligned || exc_dpf)) ||
+                  (v_trap && x_exec);
   assign x_trap = irq_take || x_exc;
+  assign x_trap_k = x_trap;
   always_comb begin
     trap_tval = '0;
     if (irq_take) begin
       trap_cause = {1'b1, 59'b0, irq_code};
     end else if (ir_flt != 2'd0) begin
       trap_cause = 64'd12; trap_tval = ir_flt == 2'd2 ? ir_pc + 64'd2 : ir_pc;
-    end else if (!legal) begin
+    end else if (!legal || (v_trap && v_trap_ill)) begin
       trap_cause = 64'd2;  trap_tval = {32'b0, ir_raw};
     end else if (is_ecall) begin
       trap_cause = priv == PRV_M ? 64'd11 : priv == PRV_S ? 64'd9 : 64'd8;
@@ -602,6 +678,8 @@ module legend64 #(
       trap_cause = 64'd3;  trap_tval = ir_pc;
     end else if (exc_misaligned) begin
       trap_cause = (d_is_store) ? 64'd6 : 64'd4;  trap_tval = ea;
+    end else if (v_trap) begin
+      trap_cause = v_mem_we ? 64'd15 : 64'd13; trap_tval = v_mem_addr;
     end else begin
       trap_cause = (d_is_store) ? 64'd15 : 64'd13; trap_tval = ea;
     end
@@ -650,25 +728,30 @@ module legend64 #(
   assign sc_ok      = resv_valid && resv_addr == ea;
   assign x_rd_want  = op_load || op_loadfp || is_lr || is_amo_rmw;
   assign x_wr_want  = op_store || op_storefp || (is_sc && sc_ok);
-  assign x_rd_req   = x_plain && x_rd_want;
-  assign x_wr_req   = (x_plain && x_wr_want) || (x_state == X_AMO_ST && m_free && !ptw_busy);
+  assign v_plain    = v_mem_req && m_free && !ptw_busy && !d_ptw_fault &&
+                      (!d_xlate || (dtlb_hit && d_perm_ok && !v_noncanon));
+  assign v_mem_gnt  = v_plain && dmem_gnt;
+  assign x_rd_req   = (x_plain && x_rd_want) || (v_plain && !v_mem_we);
+  assign x_wr_req   = (x_plain && x_wr_want) || (x_state == X_AMO_ST && m_free && !ptw_busy) || (v_plain && v_mem_we);
 
   // a data access that misses the TLB starts a walk; the instruction then retries
-  assign ptw_start_d = x_first && !irq_take && x_ok && x_mem_use && !ea_misaligned && d_xlate && !d_noncanon &&
-                       d_lk_ok && !dtlb_hit && !d_ptw_fault && m_free && !ptw_busy;
-  assign ptw_start_i = iptw_want && !ptw_start_d && !ptw_busy && m_free && x_state == X_IDLE &&
+  assign ptw_start_d = d_xlate && !dtlb_hit && !d_ptw_fault && m_free && !ptw_busy &&
+                       ((x_macc && !d_noncanon && d_lk_ok) || (v_mem_req && !v_noncanon));
+  // no walk for the fetch while the vector unit runs: a read of its own may be outstanding
+  assign ptw_start_i = iptw_want && !ptw_start_d && !ptw_busy && m_free && x_state == X_IDLE && !v_busy &&
                        !(x_rd_req || x_wr_req);
 
   assign dmem_req   = ptw_state == P_REQ || x_rd_req || x_wr_req;
   assign dmem_we    = ptw_state != P_REQ && x_wr_req;
   assign dmem_addr  = ptw_state == P_REQ ? {8'b0, ptw_a, ptw_level == 2'd2 ? ptw_vpn[26:18] : ptw_level == 2'd1 ? ptw_vpn[17:9] : ptw_vpn[8:0], 3'b000}
-                    : x_state == X_AMO_ST ? amo_paddr : d_paddr;
-  assign dmem_wdata = st_src << {ea[2:0], 3'b000};
-  assign dmem_be    = dmem_we ? st_mask << ea[2:0] : 8'h00;
+                    : x_state == X_AMO_ST ? amo_paddr : v_busy ? v_paddr : d_paddr;
+  assign dmem_wdata = v_busy ? v_mem_wdata : st_src << {ea[2:0], 3'b000};
+  assign dmem_be    = !dmem_we ? 8'h00 : v_busy ? v_mem_be : st_mask << ea[2:0];
 
   logic x_single, x_refetch;
   assign x_single  = op_lui || op_auipc || op_jal || op_jalr || op_branch || is_alu || op_miscmem || op_system;
   assign fpu_start = x_exec && x_state == X_IDLE && !x_trap && fp_any && x_ok;
+  assign v_start   = x_exec && x_state == X_IDLE && !x_trap && is_v && x_ok && !fpu_busy;
   // x_done in two halves. Only an instruction that does not use the data port can redirect or
   // change how code is fetched, so the redirect is built from the half (x_done_nm) that does
   // not wait for the data port's grant.
@@ -680,6 +763,7 @@ module legend64 #(
     unique case (x_state)
       X_IDLE: begin
         if (fp_any) x_done_nm = fpu_start && fpu_done;
+        else if (is_v) x_done_nm = v_done;
         else if (fpu_busy) ;
         else if (x_single) x_done_nm = 1'b1;
         else if (is_sc && !sc_ok) x_done_m = !resv_valid || (x_plain);   // fails: needs no bus cycle
@@ -707,13 +791,14 @@ module legend64 #(
   logic [63:0] x_val;
   always_comb begin
     x_is_load = op_load || op_loadfp || is_lr;
-    x_fwen = (op_loadfp || (fp_any && !fp_dest_int));
+    x_fwen = (op_loadfp || (fp_any && !fp_dest_int) || (is_v && v_fwen));
     x_wen  = rd != 5'd0 && !x_fwen && !(op_branch || op_store || op_storefp || op_miscmem ||
-                                        (op_system && !is_csr));
+                                        (op_system && !is_csr) || (is_v && !v_xwen));
     if (x_state == X_MUL)          x_val = op_op32 ? {{32{mul_p[31]}}, mul_p[31:0]} : f3[1:0] == 2'b00 ? mul_p[63:0] : mul_p[127:64];
     else if (x_state == X_DIV)     x_val = op_op32 ? {{32{div_result[31]}}, div_result[31:0]} : div_result;
     else if (x_state == X_AMO_ST)  x_val = amo_a;
     else if (fp_any)               x_val = fpu_result;
+    else if (is_v)                 x_val = v_xres;
     else if (is_sc)                x_val = {63'b0, !sc_ok};
     else if (is_csr)               x_val = csr_rdata;
     else if (op_lui)               x_val = imm_u;
@@ -959,6 +1044,7 @@ module legend64 #(
       mcycle <= '0; minstret <= '0;
       mcounteren <= '0; scounteren <= '0; satp_sv39 <= 1'b0; satp_ppn <= '0;
       fflags <= '0; frm <= '0;
+      mstatus_vs <= 2'b00; vill <= 1'b1; vxsat <= 1'b0; vtype <= '0; vl <= '0; vstart <= '0; vxrm <= '0;
       resv_valid <= 1'b0;
       // the data registers of the pipeline, the multiplier, the divider and the page-table
       // walker: nothing reads them before they are loaded, but none is left without a value
@@ -1033,7 +1119,7 @@ module legend64 #(
           ptw_for_i <= !ptw_start_d;
           ptw_kill  <= 1'b0;
           ptw_stale <= 1'b0;
-          ptw_vpn   <= ptw_start_d ? ea[38:12] : fetch_vpn;
+          ptw_vpn   <= !ptw_start_d ? fetch_vpn : v_busy ? v_mem_addr[38:12] : ea[38:12];
           ptw_level <= 2'd2;
           ptw_a     <= satp_ppn;
         end
@@ -1136,6 +1222,15 @@ module legend64 #(
           if (x_fwen || |fpu_flags) mstatus_fs <= 2'b11;
         end
         if (op_loadfp) mstatus_fs <= 2'b11;
+        if (is_v) begin
+          vstart <= '0;
+          if (v_dirty) mstatus_vs <= 2'b11;
+          if (v_set_vl) vl <= v_new_vl;
+          if (v_set_vtype) begin vill <= v_new_vill; vtype <= v_new_vtype; end
+          if (v_vxsat) vxsat <= 1'b1;
+          fflags <= fflags | v_fflags;
+          if (v_fwen || |v_fflags) mstatus_fs <= 2'b11;
+        end
         if (is_mret) begin
           priv         <= mstatus_mpp;
           mstatus_mie  <= mstatus_mpie;
@@ -1157,11 +1252,16 @@ module legend64 #(
             12'h001: begin fflags <= csr_wdata[4:0]; mstatus_fs <= 2'b11; end
             12'h002: begin frm <= csr_wdata[2:0]; mstatus_fs <= 2'b11; end
             12'h003: begin fflags <= csr_wdata[4:0]; frm <= csr_wdata[7:5]; mstatus_fs <= 2'b11; end
+            12'h008: begin vstart <= csr_wdata[VLW-1:0]; mstatus_vs <= 2'b11; end
+            12'h009: begin vxsat <= csr_wdata[0]; mstatus_vs <= 2'b11; end
+            12'h00a: begin vxrm <= csr_wdata[1:0]; mstatus_vs <= 2'b11; end
+            12'h00f: begin vxsat <= csr_wdata[0]; vxrm <= csr_wdata[2:1]; mstatus_vs <= 2'b11; end
             12'h100, 12'h300: begin
               mstatus_sie  <= csr_wdata[1];
               mstatus_spie <= csr_wdata[5];
               mstatus_spp  <= csr_wdata[8];
               mstatus_fs   <= csr_wdata[14:13];
+              if (RVV) mstatus_vs <= csr_wdata[10:9];
               mstatus_sum  <= csr_wdata[18];
               mstatus_mxr  <= csr_wdata[19];
               if (csr_addr == 12'h300) begin
@@ -1217,6 +1317,8 @@ module legend64 #(
       end
       if (x_trap) begin
         resv_valid <= 1'b0;
+        // a vector load or store that stops at a page fault resumes from the element that failed
+        if (v_trap && !v_trap_ill) begin vstart <= v_trap_vstart; mstatus_vs <= 2'b11; end
         if (trap_to_s) begin
           sepc         <= ir_pc;
           scause       <= trap_cause;

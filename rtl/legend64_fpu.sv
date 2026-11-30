@@ -30,19 +30,21 @@ module legend64_fpu (
     input  logic        rst_n,
     input  logic        start,    // an FP operation is in the execute stage (level)
     input  logic        accept,   // the core takes the result this cycle
-    input  logic [31:0] insn,
+    input  logic [31:0] insn_i,
     input  logic [63:0] a_in,     // f[rs1]
     input  logic [63:0] b_in,     // f[rs2]
     input  logic [63:0] c_in,     // f[rs3]
     input  logic [63:0] x_i,      // x[rs1], for integer-to-float and fmv
-    input  logic [2:0]  rm,       // resolved rounding mode
+    input  logic [2:0]  rm_i,     // resolved rounding mode; 6: round to odd (the vector unit's narrowing conversion)
     output logic        busy,     // a multi-cycle operation is in flight
     output logic        done,
     output logic [63:0] result,
     output logic [4:0]  flags     // {NV, DZ, OF, UF, NX}
 );
   logic [63:0] a_raw, b_raw, c_raw, x_in;   // the operands, captured in the start cycle
-  localparam logic [2:0] RNE = 3'd0, RTZ = 3'd1, RDN = 3'd2, RUP = 3'd3, RMM = 3'd4;
+  logic [31:0] insn;                        // and the instruction and rounding mode with them
+  logic [2:0]  rm;
+  localparam logic [2:0] RNE = 3'd0, RTZ = 3'd1, RDN = 3'd2, RUP = 3'd3, RMM = 3'd4, ROD = 3'd6;
   localparam logic [63:0] QNAN_D = 64'h7ff8_0000_0000_0000;
   localparam logic [63:0] QNAN_S = 64'hffff_ffff_7fc0_0000;
 
@@ -128,8 +130,11 @@ module legend64_fpu (
       RTZ: begin inc = 1'b0;                  inc_u = 1'b0; end
       RDN: begin inc = sign & (rb | st);      inc_u = sign & (rb_u | st_u); end
       RUP: begin inc = !sign & (rb | st);     inc_u = !sign & (rb_u | st_u); end
+      ROD: begin inc = 1'b0;                  inc_u = 1'b0; end
       default: begin inc = rb;                inc_u = rb_u; end
     endcase
+    // round to odd: truncate, and an inexact result gets its last bit set
+    if (rmode == ROD) kept[0] = kept[0] | rb | st;
     carry_u = inc_u && (dbl ? (&kept_u) : (&kept_u[23:0]));
     tiny    = tiny_pre && !(int'(exp) == emin - 1 && carry_u);
     inexact = rb | st;
@@ -494,7 +499,7 @@ module legend64_fpu (
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       state <= S_IDLE;
-      a_raw <= '0; b_raw <= '0; c_raw <= '0; x_in <= '0;
+      a_raw <= '0; b_raw <= '0; c_raw <= '0; x_in <= '0; insn <= '0; rm <= '0;
       Aq <= '0; Bq <= '0; Cq <= '0; Asq <= '0; x_q <= '0;
       c_fr_q <= '0; fma_base_q <= '0; p_sign_q <= 1'b0; c_sign_q <= 1'b0; p_zero_q <= 1'b0;
       int_q <= '0; base_q <= '0; sign_q <= 1'b0; zsign_q <= 1'b0;
@@ -505,7 +510,7 @@ module legend64_fpu (
     end else begin
       unique case (state)
         S_IDLE: if (start) begin
-          a_raw <= a_in; b_raw <= b_in; c_raw <= c_in; x_in <= x_i;
+          a_raw <= a_in; b_raw <= b_in; c_raw <= c_in; x_in <= x_i; insn <= insn_i; rm <= rm_i;
           state <= S_UNP;
         end
         S_UNP: begin
