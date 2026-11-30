@@ -7,7 +7,11 @@ usage: gen_vrandom.py <seed> <steps> [group ...] > test.S
 Every step sets its own vtype and vl, sometimes a rounding mode or a vstart, and then runs one
 vector instruction with operands that the specification allows. Nothing is checked by the
 program itself: scripts/lockstep_qemu.py compares every register after every instruction.
-Groups (default: all but fault): int fixed mul div mask perm fp fpconv mem cfg fault
+Groups (default: all but fault and the fuzz groups): int fixed mul div mask perm fp fpconv mem cfg fault fuzz fuzzmem
+"irq" is not a kind of step: it turns the timer interrupt on, at short and varying distances, in
+an otherwise identical program (scripts/vintr_legend64.sh compares the two runs).
+"fuzz" is any encoding of the vector arithmetic opcode at all, legal or not; "fuzzmem" the same
+for unit-stride and strided loads and stores.
 "fault" makes loads and stores through a second mapping of the data (data accesses are translated:
 MPRV with the user's privilege, which is what mret leaves in MPP) whose second page comes and goes, so that they stop at
 page faults in the middle and resume from vstart, or (fault-only-first) come back shorter.
@@ -16,6 +20,9 @@ import random, struct, sys
 
 seed, steps = int(sys.argv[1]), int(sys.argv[2])
 groups = set(sys.argv[3:]) or {"int", "fixed", "mul", "div", "mask", "perm", "fp", "fpconv", "mem", "cfg"}
+irq = "irq" in groups
+groups.discard("irq")
+if not groups: groups = {"int", "fixed", "mul", "div", "mask", "perm", "fp", "fpconv", "mem", "cfg"}
 if "all" in groups: groups = {"int", "fixed", "mul", "div", "mask", "perm", "fp", "fpconv", "mem", "cfg", "fault"}
 R = random.Random(seed)
 VLEN = 128
@@ -453,8 +460,10 @@ def k_mem(fault=False):
     # A fault-only-first segment load that is cut short: legend64 has then written the fields it
     # got of the element that failed (allowed), QEMU 10.2 has not, and with a mask QEMU does not
     # always cut it short at all. So where pages are missing these are loads without segments.
-    if fault and k == 3: nf = 1
     m = mask()
+    if fault and k == 3:
+        # (nor with a mask: QEMU takes a page fault on element 0 even when the mask leaves it out)
+        nf = 1; m = ""; V0[0] = False
     load = R.random() < 0.5
     seg = f"seg{nf}" if nf > 1 else ""
     for _ in range(100):
@@ -462,7 +471,10 @@ def k_mem(fault=False):
         if vd + nf * size(le) <= 32 and not (m and vd == 0): break
     if k <= 3:     # unit stride, fault-only-first
         base("unit", fault)
-        vt.emit(); maybe_vstart(vt, 0.1)
+        vt.emit()
+        # (a fault-only-first load cut short at its own vstart ends with vl = vstart, and there QEMU
+        # leaves vstart as it is)
+        if not (fault and k == 3): maybe_vstart(vt, 0.1)
         if load and k == 3: emit(f"  vl{seg}e{eew}ff.v v{vd}, (x10){m}"); emit(f"  csrr x{R.choice(XPOOL)}, vl")
         elif load: emit(f"  vl{seg}e{eew}.v v{vd}, (x10){m}")
         else: emit(f"  vs{seg}e{eew}.v v{vd}, (x10){m}")
@@ -497,9 +509,42 @@ def k_cfg():
     else:
         emit(f"  vsetivli x{R.choice(XPOOL)}, {R.randrange(32)}, e{R.choice([8, 16, 32, 64])}, {R.choice(list(LMULS.values()))}, ta, ma")
 
+def k_fuzz():
+    """any encoding of the vector arithmetic opcode, with any registers: both machines must agree on
+    whether it is an instruction, and on what it does"""
+    vt = VT(); vt.emit(); maybe_vstart(vt, 0.05)
+    # Left out, because QEMU 10.2 runs them where legend64 (with the specification: a register is a
+    # source at one width only, and the mask is a source one bit wide) traps: v0 as an operand of
+    # a masked compare, carry or reduction, vcompress with its mask inside its source, and a
+    # widening reduction whose scalar is inside its vector.
+    while True:
+        f3 = R.randrange(7); f6 = R.getrandbits(6); vm = R.choice([0, 1, 1]); a = R.randrange(32); b = R.randrange(32)
+        if vm == 0 and (a == 0 or b == 0): continue
+        if f3 == 2 and f6 == 0b010111: continue
+        if (f3 == 0 and f6 in (0b110000, 0b110001)) or (f3 == 1 and f6 in (0b110001, 0b110011)): continue
+        break
+    w = (f6 << 26) | (vm << 25) | (a << 20) | (b << 15) | (f3 << 12) | (R.randrange(32) << 7) | 0x57
+    if f3 in (1, 5) and R.random() < 0.5: fp_reload(R.randrange(0, 32, 8), 3, R.choice([32, 64])); vt.emit()
+    emit(f"  .word {w:#010x}")
+
+def k_fuzzmem():
+    """any encoding of the unit-stride and strided loads and stores, on a good address"""
+    vt = VT(); vt.emit()
+    st = R.choice([0, 1, 2, 3, 4, 8, -1, -2, -4, -8])
+    li(11, st)
+    emit(f"  la x10, vdata + {R.randrange(1100, 2900)}")
+    mop = R.choice([0, 0, 2])
+    lumop = 11 if mop == 2 else R.choice([0, 0, 0, 8, 11, 16, R.randrange(32)])
+    op = R.choice([0x07, 0x27]); vm = R.choice([0, 1, 1])
+    # (a masked store of v0 itself is left out: QEMU 10.2 runs it, legend64 traps as above)
+    r = R.randrange(1 if op == 0x27 and vm == 0 else 0, 32)
+    w = (R.choice([0, 0, 0, 1, 2, 3, R.randrange(8)]) << 29) | ((R.random() < 0.03) << 28) | (mop << 26) | (vm << 25) | \
+        (lumop << 20) | (10 << 15) | (R.choice([0, 5, 6, 7]) << 12) | (r << 7) | op
+    emit(f"  .word {w:#010x}")
+
 KINDS = {"int": k_int, "fixed": k_fixed, "mul": k_mul, "div": k_div, "mask": k_mask, "perm": k_perm, "fp": k_fp,
-         "fpconv": k_fpconv, "mem": k_mem, "cfg": k_cfg, "fault": k_fault}
-WEIGHT = {"int": 10, "fixed": 4, "mul": 4, "div": 1, "mask": 6, "perm": 9, "fp": 7, "fpconv": 3, "mem": 8, "cfg": 2, "fault": 8}
+         "fpconv": k_fpconv, "mem": k_mem, "cfg": k_cfg, "fault": k_fault, "fuzz": k_fuzz, "fuzzmem": k_fuzzmem}
+WEIGHT = {"int": 10, "fixed": 4, "mul": 4, "div": 1, "mask": 6, "perm": 9, "fp": 7, "fpconv": 3, "mem": 8, "cfg": 2, "fault": 8, "fuzz": 8, "fuzzmem": 4}
 
 emit("""        .section .text.init
         .globl _start
@@ -535,9 +580,19 @@ _start: la   t0, mtrap
         li   t1, 8 << 60
         or   t0, t0, t1
         csrw satp, t0
-        li   t0, 1 << 17
+        # the timer interrupt, if this program is to have it
+        la   t0, irqflag
+        ld   t0, 0(t0)
+        beqz t0, 1f
+        li   t0, 0x02004000
+        li   t1, 400
+        sd   t1, 0(t0)
+        li   t0, 0x80
+        csrs mie, t0
+        csrsi mstatus, 8
+1:      li   t0, 1 << 17
         csrs mstatus, t0
-        la   a0, vinit
+main:        la   a0, vinit
         vsetvli t0, x0, e8, m8, ta, ma
         vle8.v v0, (a0)
         addi a0, a0, 128
@@ -577,6 +632,7 @@ emit("""        # read the data back, so that what the stores did is compared to
         .align 2
 mtrap:  csrrw x31, mscratch, x31
         csrr x31, mcause
+        bltz x31, 4f
         addi x31, x31, -2
         bnez x31, 2f
         csrr x31, mepc
@@ -593,6 +649,19 @@ mtrap:  csrrw x31, mscratch, x31
         ld   x30, 0(x31)
 3:      csrrw x31, mscratch, x31
         mret
+        # the timer: again after 30 to 157 cycles
+4:      la   x31, trapsave
+        sd   x30, 0(x31)
+        li   x31, 0x0200bff8
+        ld   x30, 0(x31)
+        andi x31, x30, 127
+        add  x30, x30, x31
+        addi x30, x30, 30
+        li   x31, 0x02004000
+        sd   x30, 0(x31)
+        la   x31, trapsave
+        ld   x30, 0(x31)
+        j    3b
 
         .section .tohost, "aw", @progbits
         .align 6
@@ -620,6 +689,7 @@ for _ in range(40): emit("  .dword " + ", ".join(hex(f64()) for _ in range(4)))
 emit("fp16:")   # integers for the conversions that read 16 or 8 bits
 for _ in range(40): emit("  .half " + ", ".join(hex(R.getrandbits(16)) for _ in range(16)))
 emit("trapsave: .dword 0")
+emit(f"irqflag: .dword {int(irq)}")
 emit("  .align 12")
 emit("pt2: .fill 512, 8, 0")
 emit("pt1: .fill 512, 8, 0")

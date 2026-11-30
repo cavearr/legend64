@@ -12,11 +12,15 @@
 //                   the register file, X1 does the wide operation (add, shift, select, compare),
 //                   X2 rounds and saturates, W writes. Multiply (3 cycles), divide (one bit a
 //                   cycle), floating point (through the core's FPU, one element at a time),
-//                   and loads and stores that are masked, strided, indexed, segmented or
-//                   fault-only-first hold the element in X1 until they finish.
+//                   and loads and stores that are masked, strided, indexed or segmented hold
+//                   the element in X1 until they finish.
+//                   Add, subtract, the logic operations, minimum and maximum, merge and move,
+//                   and the integer compares take the same pipeline a 64-bit word at a time
+//                   instead: all the elements in the word at once, with the carries cut at
+//                   the element boundaries (`wide`).
 //   mask words      mask logic, vcpop, vfirst, vmsbf/vmsif/vmsof: 64 mask bits a cycle
-//   byte stream     unit-stride loads and stores without a mask, whole-register and mask loads
-//                   and stores: one 64-bit bus word a cycle, realigned through a 15-byte buffer
+//   byte stream     unit-stride loads (fault-only-first too) and stores without a mask, whole-
+//                   register and mask loads and stores: one 64-bit bus word a cycle, realigned through a 15-byte buffer
 //                   between the memory's word boundaries and the register file's
 //
 // The register file is 32 * VLEN/64 words of 64 bits in LUT RAM with byte write enables and
@@ -312,6 +316,7 @@ module legend64_vec #(
     logic       cin, masked, sub, swap, avg, rnd, max, rem;
     logic [1:0] lop;               // 1 and, 2 or, 3 xor
     logic       red, compress, iota;
+    logic       wide;              // a word of elements at a time
     logic       sx_raw, uimm;
     logic       range0, range1, mvr;
     logic [1:0] nrlg;
@@ -428,7 +433,11 @@ module legend64_vec #(
               eD_i = 0;
               if (!vm || f3 != 3'b000 || insn[31:29] != 3'b0 || vill) ill = 1'b1;
             end
-            5'b10000: begin d.ffirst = 1'b1; if (is_st) ill = 1'b1; end
+            5'b10000: begin
+              d.ffirst = 1'b1;
+              if (vm && insn[31:29] == 3'b0) d.cls = K_STREAM;
+              if (is_st) ill = 1'b1;
+            end
             default: ill = 1'b1;
           endcase
         end
@@ -755,6 +764,15 @@ module legend64_vec #(
     d.segsh = lmD > 0 ? 2'(lmD) : 2'd0;
     segregs = (int'(d.nf) + 1) << d.segsh;   // the registers of all fields together
     if (d.dk == D_MASK) d.pre = PRE_VD;   // a mask result is merged into what the register held
+    // what can be done on all the elements of a 64-bit word at once
+    d.wide = d.cls == K_ELEM && !d.red && !d.compress && !d.iota && !d.range0 && !d.range1 && !d.mvr &&
+             d.aidx == 2'd0 && eA_i == int'(vs) && eB_i == int'(vs) && eD_i == int'(vs) &&
+             (d.bsrc == B_VEC || d.bsrc == B_SCAL) &&
+             ((d.pop == P_ADD && !d.avg && d.sat == SAT_NONE && !d.cin &&
+               (d.dk == D_VEC || (d.dk == D_MASK && d.cmp != C_CARRY && d.cmp != C_BORROW))) ||
+              d.pop == P_LOGIC || d.pop == P_MINMAX ||
+              (d.pop == P_SEL && (d.selm == S_ZERO || d.selm == S_ONE || d.selm == S_V0)));
+    if (d.wide) begin d.eA = 2'd3; d.eB = 2'd3; d.eD = 2'd3; end
     if (!d.raw && !is_cfg) begin
       if (vill) ill = 1'b1;
       if (d.vstart0 && vstart != '0) ill = 1'b1;
@@ -781,6 +799,11 @@ module legend64_vec #(
         if (d.use_a && d.bsrc == B_VEC) begin
           if (d.red ? (eA_i != eD_i && ovl(vs2, lmA, vs1, 0)) : (eA_i != eB_i && ovl(vs2, lmA, vs1, lmB))) ill = 1'b1;
         end
+        // multiply-add reads its destination: that is a source too, at the destination's width
+        if (d.dk == D_VEC && ((d.pop == P_MUL && d.mk != MK_LOW && d.mk != MK_HIGH && d.mk != MK_SMUL) || (d.pop == P_FP && d.ffma))) begin
+          if (d.use_a && eA_i != eD_i && ovl(vd, lmD, vs2, lmA)) ill = 1'b1;
+          if (d.bsrc == B_VEC && eB_i != eD_i && ovl(vd, lmD, vs1, lmB)) ill = 1'b1;
+        end
         if (d.st && d.use_a && eA_i != eD_i &&
             int'(vs2) < int'(vd) + segregs &&
             int'(vd) < int'(vs2) + (lmA > 0 ? (1 << lmA) : 1)) ill = 1'b1;
@@ -802,6 +825,15 @@ module legend64_vec #(
   top_e state;
   mst_e mst;
 
+  // the instruction's fields, from a register of the unit's own once it has started
+  logic [31:0] insn_q;
+  logic [4:0]  qvd, qvs1, qvs2;
+  logic        qvm;
+  assign qvd  = insn_q[11:7];
+  assign qvs1 = insn_q[19:15];
+  assign qvs2 = insn_q[24:20];
+  assign qvm  = insn_q[25];
+
   logic [63:0]     sx, sxe, x2q;        // the scalar operand as it came, and as an element
   logic [VLW:0]    r_idx, r_end, cnt, soff, vlmax;
   logic            soff_big, stop, ftrap, trim;
@@ -818,24 +850,27 @@ module legend64_vec #(
   logic [VLW-1:0]  trap_vs;
 
   // X1 registers
-  logic            v1, act1, sel1, cin1;
+  logic            v1, act1, cin1;
+  logic [7:0]      sel1, be1;
   logic [63:0]     opa, opb, opc, adr1;
   logic [VLW:0]    idx1;
   logic [RAW-1:0]  wad1;
   logic [2:0]      wby1;
   logic [1:0]      xs;
   // X2 registers
-  logic            v2, rb2, st2, mres2;
+  logic            v2, rb2, st2;
+  logic [7:0]      be2, mb2, me2;
   logic [65:0]     t2;
   logic [RAW-1:0]  wad2;
   logic [2:0]      wby2;
-  logic [VLW:0]    idx2;
+  logic [VLW:0]    mbase2;
   // W registers
-  logic            v3, m3_we, m3_bit;
+  logic            v3, m3_we;
+  logic [7:0]      m3_bits, m3_en;
   logic [63:0]     w3_d;
   logic [7:0]      w3_be;
   logic [RAW-1:0]  w3_ad;
-  logic [VLW:0]    idx3;
+  logic [VLW:0]    m3_base;
 
   // multiply, divide
   logic signed [129:0] p1, p2;
@@ -865,16 +900,16 @@ module legend64_vec #(
   logic [VLW:0] c_vlmax, c_vl;
   logic [63:0]  c_avl;
   always_comb begin
-    zt = !insn[31] ? {53'b0, insn[30:20]} : insn[30] ? {54'b0, insn[29:20]} : x2q;
+    zt = !insn_q[31] ? {53'b0, insn_q[30:20]} : insn_q[30] ? {54'b0, insn_q[29:20]} : x2q;
     c_lm   = zt[2] ? int'(zt[1:0]) - 4 : int'(zt[1:0]);
     // a fractional LMUL is taken as long as one element still fits (more than the specification asks for)
     c_lgv  = LGB + c_lm - int'(zt[4:3]);
     c_ill  = (|zt[63:8]) || zt[5] || zt[2:0] == 3'b100 || c_lgv < 0;
     c_vlmax = c_ill ? '0 : (VLW+1)'(1) << c_lgv;
-    c_keep = !(insn[31] && insn[30]) && insn[19:15] == 5'd0 && insn[11:7] == 5'd0;
-    if (insn[31] && insn[30]) c_avl = {59'b0, insn[19:15]};
-    else if (insn[19:15] != 5'd0) c_avl = sx;
-    else if (insn[11:7] != 5'd0) c_avl = '1;
+    c_keep = !(insn_q[31] && insn_q[30]) && insn_q[19:15] == 5'd0 && insn_q[11:7] == 5'd0;
+    if (insn_q[31] && insn_q[30]) c_avl = {59'b0, insn_q[19:15]};
+    else if (insn_q[19:15] != 5'd0) c_avl = sx;
+    else if (insn_q[11:7] != 5'd0) c_avl = '1;
     else c_avl = 64'(vl);
     // keeping vl is only for a change of vtype that keeps VLMAX
     if (c_keep && (vill || c_vlmax != vlmax)) c_ill = 1'b1;
@@ -885,12 +920,21 @@ module legend64_vec #(
   // ------------------------------------------------------------------ the loop's bounds
   logic [VLW:0]   vl_eff, e_start;
   logic           e_empty;
+  logic [VLW+3:0] nb_start, nb_end;     // wide: the bytes of the active elements
   logic [VLW+3:0] s_from, s_to;
   always_comb begin
     vl_eff = q.range0 ? (VLW+1)'(1) : q.range1 ? (VLW+1)'((VLW+1)'(vstart) < vl) : q.mvr ? (VLW+1)'((VLENB << q.nrlg) >> q.eD) : vl;
     e_start = (q.range0 || q.range1 || q.pop == P_MEM) ? '0 : (VLW+1)'(vstart);
     if (q.slideup && ((|sx[63:VLW+1]) || sx[VLW:0] > e_start)) e_start = (|sx[63:VLW+1]) ? vl_eff : sx[VLW:0];
     e_empty = e_start >= vl_eff || (!q.range0 && !q.range1 && (VLW+1)'(vstart) >= vl_eff);
+    nb_start = (VLW+4)'(vstart) << vs;
+    nb_end   = (VLW+4)'(vl) << vs;
+    if (q.wide) begin
+      // the loop runs over the 64-bit words that hold elements vstart .. vl-1
+      e_start = (VLW+1)'(nb_start >> 3);
+      vl_eff  = (VLW+1)'((nb_end + (VLW+4)'(7)) >> 3);
+      e_empty = (VLW+1)'(vstart) >= vl;
+    end
     // the byte stream: from the first byte of element vstart to the end
     s_from = (VLW+4)'(vstart) << q.eD;
     s_to   = q.s_whole ? (VLW+4)'(VLENB << q.nrlg) : q.s_mask ? (VLW+4)'((vl + (VLW+1)'(7)) >> 3) : (VLW+4)'(vl) << q.eD;
@@ -898,6 +942,9 @@ module legend64_vec #(
 
   // ------------------------------------------------------------------ R: one element's operands
   logic            r_valid, adv, x1_done, mbit, msbit, act, opsel, a_oob, last_fld;
+  logic [7:0]      lane_be, lane_sel, g8, be_r, sel_r;
+  logic [VLW+3:0]  pb;
+  logic [VLEN+7:0] v0sh;
   logic [VLW:0]    a_index, didx;
   logic [VLW+1:0]  a_sum;
   logic [RAW+2:0]  ra_full, rb_full, rc_full, g_full;
@@ -912,9 +959,9 @@ module legend64_vec #(
       default: a_index = r_idx;
     endcase
     didx    = q.compress ? cnt : r_idx;
-    ra_full = eaddr(vs2, a_index, q.eA);
-    rb_full = eaddr(vs1, r_idx, q.eB);
-    rc_full = eaddr(vd + 5'(r_fld << q.segsh), didx, q.eD);
+    ra_full = eaddr(qvs2, a_index, q.eA);
+    rb_full = eaddr(qvs1, r_idx, q.eB);
+    rc_full = eaddr(qvd + 5'(r_fld << q.segsh), didx, q.eD);
     mbit    = v0q[r_idx[VLW-1:0]];
     msbit   = mreg[r_idx[VLW-1:0]];
     act     = (!q.masked || mbit) && (!q.compress || msbit) && (q.pop != P_MEM || r_idx >= (VLW+1)'(vstart));
@@ -926,6 +973,22 @@ module legend64_vec #(
       default: opsel = 1'b0;
     endcase
     last_fld = r_fld == q.nf;
+    // wide: which bytes of this word belong to active elements, and their mask bits
+    pb   = {r_idx, 3'b000};
+    v0sh = {8'b0, v0q} >> (pb >> vs);
+    g8   = v0sh[7:0];
+    for (int b = 0; b < 8; b++) begin
+      lane_be[b]  = pb + (VLW+4)'(b) >= nb_start && pb + (VLW+4)'(b) < nb_end && (!q.masked || g8[b >> vs]);
+      lane_sel[b] = q.selm == S_ONE || (q.selm == S_V0 && g8[b >> vs]);
+    end
+    if (q.wide) begin
+      act   = |lane_be;
+      be_r  = lane_be;
+      sel_r = lane_sel;
+    end else begin
+      be_r  = 8'(ebe(q.eD) << rc_full[2:0]);
+      sel_r = {8{opsel}};
+    end
     a_raw = ra_d >> {ra_full[2:0], 3'b000};
     b_raw = rb_d >> {rb_full[2:0], 3'b000};
     c_raw = rc_d >> {rc_full[2:0], 3'b000};
@@ -939,11 +1002,16 @@ module legend64_vec #(
   logic [5:0]   shamt;
   logic         eq, lt, rb1, st1, mres1, mrb, mst_, g_oob, sgn_a, sgn_b, ns, carry_w;
   logic [68:0]  fest_r;
-  logic [4:0]   fp_fl_adj;
+  logic [4:0]   fp_fl_adj, ffl_q;
+  logic [63:0]  fres_q;                // the FPU's answer, registered
   logic [64:0]  dv_sh;
   logic [65:0]  dv_sub;
   logic [3:0]   m_n, m_k1;
   logic         m_split;
+  // a word of elements at once
+  logic [63:0]  wH, wp, wq, wz, wsum, wt, wdiff, wbor, wlts, wltf, wres, wsel;
+  logic [7:0]   hb, z8, ltb, eqb, cmpb, cmp8, en8;
+  logic [2:0]   lanem;
 
   function automatic logic [63:0] fpfmt(input logic [63:0] v, input logic [1:0] e, input logic widen);
     return widen ? s2d(v[31:0]) : e == 2'd2 ? {32'hffff_ffff, v[31:0]} : v;
@@ -1013,18 +1081,18 @@ module legend64_vec #(
 
     // gather: the index is in X1, the element comes straight from the register file
     g_oob  = (|bx[63:VLW+1]) || bx[VLW:0] >= vlmax;
-    g_full = eaddr(vs2, bx[VLW:0], q.eA);
+    g_full = eaddr(qvs2, bx[VLW:0], q.eA);
     g_res  = g_oob ? 64'b0 : ext(ra_d >> {g_full[2:0], 3'b000}, q.eA, 1'b0);
 
     // the FPU's answer: a conversion to 16 bits saturates here
-    fp_res_adj = fp_result;
-    fp_fl_adj  = fp_flags;
+    fp_res_adj = fres_q;
+    fp_fl_adj  = ffl_q;
     if (q.f16s) begin
       if (q.frs2[0]) begin
-        if (fp_result[31:16] != 16'b0) begin fp_res_adj = 64'hffff; fp_fl_adj = 5'b10000; end
-      end else if ($signed(fp_result[31:0]) > 32'sd32767) begin
+        if (fres_q[31:16] != 16'b0) begin fp_res_adj = 64'hffff; fp_fl_adj = 5'b10000; end
+      end else if ($signed(fres_q[31:0]) > 32'sd32767) begin
         fp_res_adj = 64'h7fff; fp_fl_adj = 5'b10000;
-      end else if ($signed(fp_result[31:0]) < -32'sd32768) begin
+      end else if ($signed(fres_q[31:0]) < -32'sd32768) begin
         fp_res_adj = 64'h8000; fp_fl_adj = 5'b10000;
       end
     end
@@ -1034,7 +1102,7 @@ module legend64_vec #(
       P_ADD:    if (q.avg) begin t1 = {s66[65], s66[65:1]}; rb1 = s66[0]; end
       P_LOGIC:  t1 = {2'b0, lres};
       P_MINMAX: t1 = {2'b0, (lt ^ q.max) ? opa : bx};
-      P_SEL:    t1 = {2'b0, sel1 ? bx : opa};
+      P_SEL:    t1 = {2'b0, sel1[0] ? bx : opa};
       P_SHL:    t1 = {2'b0, shl};
       P_SHR:    begin t1 = {shr[128], shr[128:64]}; rb1 = shr[63]; st1 = |shr[62:0]; end
       P_MUL:    begin t1 = t_mul; rb1 = q.mk == MK_SMUL && mrb; st1 = q.mk == MK_SMUL && mst_; end
@@ -1053,7 +1121,7 @@ module legend64_vec #(
       C_GT:     mres1 = !(lt || eq);
       C_CARRY:  mres1 = carry_w;
       C_BORROW: mres1 = s66[65];
-      default:  mres1 = fp_result[0] ^ q.finv;
+      default:  mres1 = fres_q[0] ^ q.finv;
     endcase
 
     // FPU operands
@@ -1067,10 +1135,60 @@ module legend64_vec #(
     m_k1    = 4'd8 - {1'b0, ea_q[2:0]};
     m_split = {1'b0, ea_q[2:0]} + m_n > 4'd8;
 
+    // ---- a word of elements at once: the carries are cut at the element boundaries by keeping
+    // the top bit of every element out of the addition (wH marks those bits)
+    unique case (vs)
+      2'd0:    begin wH = 64'h8080_8080_8080_8080; lanem = 3'd0; end
+      2'd1:    begin wH = 64'h8000_8000_8000_8000; lanem = 3'd1; end
+      2'd2:    begin wH = 64'h8000_0000_8000_0000; lanem = 3'd3; end
+      default: begin wH = 64'h8000_0000_0000_0000; lanem = 3'd7; end
+    endcase
+    wp    = q.swap ? bx : opa;
+    wq    = q.swap ? opa : bx;
+    wz    = (wp & ~wH) + (wq & ~wH);
+    wsum  = wz ^ ((wp ^ wq) & wH);
+    wt    = (wp | wH) - (wq & ~wH);                       // no borrow leaves an element
+    wdiff = (wt & ~wH) | ((wp ^ wq ^ ~wt) & wH);
+    wbor  = (~wp & wq) | (~(wp ^ wq) & ~wt);              // at the top bits: p < q, unsigned
+    wlts  = ((wp ^ wq) & wp) | (~(wp ^ wq) & wbor);       // and signed
+    wltf  = q.sA ? wlts : wbor;
+    for (int b = 0; b < 8; b++) begin
+      hb[b] = wltf[8*b+7];
+      z8[b] = opa[8*b+:8] == bx[8*b+:8];
+    end
+    for (int b = 0; b < 8; b++) begin
+      ltb[b] = hb[3'(b) | lanem];
+      unique case (vs)
+        2'd0:    eqb[b] = z8[b];
+        2'd1:    eqb[b] = z8[b & 6] & z8[b | 1];
+        2'd2:    eqb[b] = &z8[(b & 4)+:4];
+        default: eqb[b] = &z8;
+      endcase
+    end
+    unique case (q.cmp)
+      C_EQ:    cmpb = eqb;
+      C_NE:    cmpb = ~eqb;
+      C_LT:    cmpb = ltb;
+      C_LE:    cmpb = ltb | eqb;
+      default: cmpb = ~(ltb | eqb);
+    endcase
+    for (int b = 0; b < 8; b++) begin
+      wsel[8*b+:8] = (q.pop == P_MINMAX ? (ltb[b] ^ q.max) : !sel1[b]) ? opa[8*b+:8] : bx[8*b+:8];
+      // one result bit and one enable for every element of the word
+      cmp8[b] = (b << vs) < 8 && cmpb[3'(b << vs)];
+      en8[b]  = (b << vs) < 8 && be1[3'(b << vs)];
+    end
+    unique case (q.pop)
+      P_ADD:   wres = q.sub ? wdiff : wsum;
+      P_LOGIC: wres = lres;
+      default: wres = wsel;
+    endcase
+    if (q.wide) begin t1 = {2'b0, wres}; rb1 = 1'b0; st1 = 1'b0; end
+
     unique case (q.pop)
       P_MUL:   x1_done = xs == 2'd2;
       P_DIV:   x1_done = xs == 2'd1 && dv_cnt == '0;
-      P_FP:    x1_done = fp_done;
+      P_FP:    x1_done = xs == 2'd1;
       P_MEM:   x1_done = mst == M_FIN;
       default: x1_done = 1'b1;
     endcase
@@ -1078,7 +1196,7 @@ module legend64_vec #(
     adv = state == T_RUN && (!v1 || x1_done);
   end
 
-  assign fp_start  = state == T_RUN && v1 && act1 && q.pop == P_FP;
+  assign fp_start  = state == T_RUN && v1 && act1 && q.pop == P_FP && xs == 2'd0;
   assign fp_accept = fp_start && fp_done;
   assign fp_a      = (q.ffma || q.fsw) ? fB : fA;
   assign fp_b      = q.ffma ? (q.fmc ? fC : fA) : q.fsw ? fA : fB;
@@ -1128,7 +1246,7 @@ module legend64_vec #(
   logic [5:0]  mw_ctz;
   always_comb begin
     bodyw = lowword(vl, int'(mw_i)) & ~lowword((VLW+1)'(vstart), int'(mw_i));
-    unique case (insn[28:26])
+    unique case (insn_q[28:26])
       3'b000:  mw_r = wa & ~wb;
       3'b001:  mw_r = wa & wb;
       3'b010:  mw_r = wa | wb;
@@ -1154,7 +1272,7 @@ module legend64_vec #(
   end
 
   // ------------------------------------------------------------------ the byte stream
-  logic [3:0]   sl_n, sl_need, sl_k, ss_fn, ss_k, st_rm, st_app;
+  logic [3:0]   sl_n, sl_need, sl_k, sl_av, ss_fn, ss_k, st_rm, st_app;
   logic         sl_req, sl_app, sl_fin, sl_wr, ss_fill, ss_req;
   logic [63:0]  sl_appd, ss_fd, st_appd;
   logic [VLW:0] s_left_f, s_left_w;
@@ -1173,14 +1291,15 @@ module legend64_vec #(
     sl_appd = (mem_rdata >> {pskip, 3'b000}) & bytemask(pn);
     sl_need = 4'd8 - {1'b0, s_wpos[2:0]};
     sl_fin  = !req_q && !rd_pend;
-    sl_wr   = ccnt != 4'd0 && (ccnt >= sl_need || sl_fin);
-    sl_k    = ccnt >= sl_need ? sl_need : ccnt;
+    sl_av   = min8(ccnt, s_left_w);       // bytes at hand that are still to be written
+    sl_wr   = sl_av != 4'd0 && (sl_av >= sl_need || sl_fin);
+    sl_k    = sl_av >= sl_need ? sl_need : sl_av;
     // store: read register words, send bus words
-    ss_fill = ccnt <= 4'd7 && s_fpos < s_end;
-    ss_fn   = min8(4'd8 - {1'b0, s_fpos[2:0]}, s_left_f);
-    ss_fd   = (ra_d >> {s_fpos[2:0], 3'b000}) & bytemask(ss_fn);
     ss_k    = min8(4'd8 - {1'b0, m_addr[2:0]}, s_left_w);
     ss_req  = s_wpos < s_end && ccnt >= ss_k && !mem_fault;
+    ss_fill = s_fpos < s_end && ccnt - ((ss_req && mem_gnt) ? ss_k : 4'd0) <= 4'd7;   // room for a word once this one has left
+    ss_fn   = min8(4'd8 - {1'b0, s_fpos[2:0]}, s_left_f);
+    ss_fd   = (ra_d >> {s_fpos[2:0], 3'b000}) & bytemask(ss_fn);
     // the buffer: bytes leave at the bottom and arrive at the top in the same cycle
     if (state == T_SL) begin
       st_rm = sl_wr ? sl_k : 4'd0; st_app = sl_app ? pn : 4'd0; st_appd = sl_appd;
@@ -1198,31 +1317,31 @@ module legend64_vec #(
     rc_ad = rc_full[RAW+2:3];
     if (q.pop == P_GATHER) ra_ad = g_full[RAW+2:3];
     if (state == T_PRE) begin
-      ra_ad = {vs2, pw[LGW-1:0]}; rb_ad = {vs1, pw[LGW-1:0]}; rc_ad = {vd, pw[LGW-1:0]};
+      ra_ad = {qvs2, pw[LGW-1:0]}; rb_ad = {qvs1, pw[LGW-1:0]}; rc_ad = {qvd, pw[LGW-1:0]};
     end
     if (state == T_MW) begin
-      ra_ad = {vs2, mw_i[LGW-1:0]}; rb_ad = {vs1, mw_i[LGW-1:0]}; rc_ad = {vd, mw_i[LGW-1:0]};
+      ra_ad = {qvs2, mw_i[LGW-1:0]}; rb_ad = {qvs1, mw_i[LGW-1:0]}; rc_ad = {qvd, mw_i[LGW-1:0]};
     end
-    if (state == T_SS) ra_ad = {vd + 5'(s_fpos[VLW-1:LGB]), s_fpos[LGB-1:3]};
+    if (state == T_SS) ra_ad = {qvd + 5'(s_fpos[VLW-1:LGB]), s_fpos[LGB-1:3]};
 
     w_be = v3 ? w3_be : 8'h00;
     w_ad = w3_ad;
     w_d  = w3_d;
     if (state == T_POST) begin
       if (q.red) begin
-        w_be = ebe(q.eD); w_ad = {vd, {LGW{1'b0}}}; w_d = acc;
+        w_be = ebe(q.eD); w_ad = {qvd, {LGW{1'b0}}}; w_d = acc;
       end else begin
-        w_be = 8'hff; w_ad = {vd, pw[LGW-1:0]}; w_d = mreg[64*int'(pw[LGW-1:0])+:64];
+        w_be = 8'hff; w_ad = {qvd, pw[LGW-1:0]}; w_d = mreg[64*int'(pw[LGW-1:0])+:64];
       end
     end
     if (state == T_MW) begin
       w_be = (mv && q.mw != MW_CPOP && q.mw != MW_FIRST) ? 8'hff : 8'h00;
-      w_ad = {vd, mw_w[LGW-1:0]};
+      w_ad = {qvd, mw_w[LGW-1:0]};
       w_d  = (wc & ~wact) | (mw_res & wact);
     end
     if (state == T_SL) begin
       w_be = sl_wr ? 8'(bmask8(sl_k) << s_wpos[2:0]) : 8'h00;
-      w_ad = {vd + 5'(s_wpos[VLW-1:LGB]), s_wpos[LGB-1:3]};
+      w_ad = {qvd + 5'(s_wpos[VLW-1:LGB]), s_wpos[LGB-1:3]};
       w_d  = cbuf[63:0] << {s_wpos[2:0], 3'b000};
     end
   end
@@ -1261,16 +1380,17 @@ module legend64_vec #(
   // ------------------------------------------------------------------ sequential
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      state <= T_IDLE; mst <= M_IDLE; q <= '0; ill_q <= 1'b0;
+      state <= T_IDLE; mst <= M_IDLE; q <= '0; ill_q <= 1'b0; insn_q <= '0;
       sx <= '0; sxe <= '0; x2q <= '0;
       r_idx <= '0; r_end <= '0; cnt <= '0; soff <= '0; soff_big <= 1'b0; stop <= 1'b0; ftrap <= 1'b0; trim <= 1'b0;
       r_fld <= '0; gaddr <= '0; sbase <= '0; mreg <= '0; pw <= '0; acc <= '0;
       xres_q <= '0; nvl_q <= '0; nvill_q <= 1'b0; set_vl_q <= 1'b0; set_vt_q <= 1'b0; sat_acc <= 1'b0;
       trap_ill_q <= 1'b0; nvt_q <= '0; ff_acc <= '0; trap_vs <= '0;
-      v1 <= 1'b0; act1 <= 1'b0; sel1 <= 1'b0; cin1 <= 1'b0; opa <= '0; opb <= '0; opc <= '0; adr1 <= '0;
+      v1 <= 1'b0; act1 <= 1'b0; sel1 <= '0; be1 <= '0; cin1 <= 1'b0; opa <= '0; opb <= '0; opc <= '0; adr1 <= '0;
       idx1 <= '0; wad1 <= '0; wby1 <= '0; xs <= '0;
-      v2 <= 1'b0; rb2 <= 1'b0; st2 <= 1'b0; mres2 <= 1'b0; t2 <= '0; wad2 <= '0; wby2 <= '0; idx2 <= '0;
-      v3 <= 1'b0; m3_we <= 1'b0; m3_bit <= 1'b0; w3_d <= '0; w3_be <= '0; w3_ad <= '0; idx3 <= '0;
+      v2 <= 1'b0; rb2 <= 1'b0; st2 <= 1'b0; t2 <= '0; wad2 <= '0; wby2 <= '0; be2 <= '0; mb2 <= '0; me2 <= '0; mbase2 <= '0;
+      v3 <= 1'b0; m3_we <= 1'b0; m3_bits <= '0; m3_en <= '0; w3_d <= '0; w3_be <= '0; w3_ad <= '0; m3_base <= '0;
+      fres_q <= '0; ffl_q <= '0;
       dv_quo <= '0; dv_rem <= '0; dv_den <= '0; dv_cnt <= '0; dv_nq <= 1'b0; dv_nr <= 1'b0;
       req_q <= 1'b0; m_addr <= '0; m_wd_q <= '0; ea_q <= '0; ldb <= '0; m_be_q <= '0;
       cbuf <= '0; ccnt <= '0; pn <= '0; pskip <= '0; rd_pend <= 1'b0; s_fault <= 1'b0;
@@ -1279,21 +1399,27 @@ module legend64_vec #(
     end else begin
       // ---- X2 and W run freely behind X1
       v2 <= state == T_RUN && v1 && x1_done && act1 && !q.red && (q.dk == D_VEC || q.dk == D_MASK);
-      t2 <= t1; rb2 <= rb1; st2 <= st1; mres2 <= mres1; wad2 <= wad1; wby2 <= wby1; idx2 <= idx1;
+      t2 <= t1; rb2 <= rb1; st2 <= st1; wad2 <= wad1; wby2 <= wby1; be2 <= be1;
+      // the bits of a mask result: one of element idx1, or one for every element of word idx1
+      mb2    <= q.wide ? cmp8 : {7'b0, mres1};
+      me2    <= q.wide ? en8 : 8'h01;
+      mbase2 <= q.wide ? (VLW+1)'({idx1, 3'b000} >> vs) : idx1;
       v3     <= v2 && q.dk == D_VEC;
       m3_we  <= v2 && q.dk == D_MASK;
-      m3_bit <= mres2;
+      m3_bits <= mb2;
+      m3_en  <= me2;
       w3_d   <= res2 << {wby2, 3'b000};
-      w3_be  <= 8'(ebe(q.eD) << wby2);
+      w3_be  <= be2;
       w3_ad  <= wad2;
-      idx3   <= idx2;
+      m3_base <= mbase2;
       if (v2 && sat_now) sat_acc <= 1'b1;
-      if (m3_we) mreg[idx3[VLW-1:0]] <= m3_bit;
+      if (m3_we) mreg <= (mreg & ~(VLEN'(m3_en) << m3_base)) | ((VLEN'(m3_bits) << m3_base) & (VLEN'(m3_en) << m3_base));
 
       unique case (state)
         T_IDLE: if (start) begin
           q     <= d;
           ill_q <= ill;
+          insn_q <= insn;
           x2q   <= x2_i;
           if (d.fscal) sx <= vs == 2'd2 ? ((&f1_i[63:32]) ? {32'b0, f1_i[31:0]} : 64'h0000_0000_7fc0_0000) : f1_i;
           else if (fI && !is_ld && !is_st && !is_cfg) sx <= d.uimm ? {59'b0, vs1} : {{59{vs1[4]}}, vs1};
@@ -1302,7 +1428,14 @@ module legend64_vec #(
         end
 
         T_DEC: begin
-          sxe <= q.sx_raw ? sx : ext(sx, q.eB, q.sB);
+          if (q.wide) begin
+            unique case (vs)
+              2'd0:    sxe <= {8{sx[7:0]}};
+              2'd1:    sxe <= {4{sx[15:0]}};
+              2'd2:    sxe <= {2{sx[31:0]}};
+              default: sxe <= sx;
+            endcase
+          end else sxe <= q.sx_raw ? sx : ext(sx, q.eB, q.sB);
           cnt <= '0; stop <= 1'b0; ftrap <= 1'b0; trim <= 1'b0; r_fld <= '0; pw <= '0; xs <= '0;
           v1 <= 1'b0; mst <= M_IDLE; req_q <= 1'b0; rd_pend <= 1'b0; ccnt <= '0; s_fault <= 1'b0;
           sat_acc <= 1'b0; ff_acc <= '0; found <= 1'b0; mcount <= '0; mv <= 1'b0; mw_i <= '0;
@@ -1364,7 +1497,7 @@ module legend64_vec #(
             // the next one enters
             v1 <= r_valid;
             if (r_valid) begin
-              act1 <= act; idx1 <= r_idx; sel1 <= opsel; cin1 <= q.cin & mbit;
+              act1 <= act; idx1 <= r_idx; sel1 <= sel_r; be1 <= be_r; cin1 <= q.cin & mbit;
               opa  <= a_oob ? 64'b0 : ext(a_raw, q.eA, q.sA);
               unique case (q.bsrc)
                 B_VEC:   opb <= ext(b_raw, q.eB, q.sB);
@@ -1390,6 +1523,11 @@ module legend64_vec #(
             // an element that takes more than a cycle
             unique case (q.pop)
               P_MUL: xs <= xs + 1'b1;
+              P_FP: if (fp_done) begin
+                // the FPU's answer ends in a register here, and is used in the next cycle
+                fres_q <= fp_result; ffl_q <= fp_flags;
+                xs <= 2'd1;
+              end
               P_DIV: begin
                 if (xs == 2'd0) begin
                   xs <= 2'd1;
@@ -1482,7 +1620,7 @@ module legend64_vec #(
           mv <= int'(mw_i) < NW;
           if (int'(mw_i) < NW) begin
             wa <= ra_d; wb <= rb_d; wc <= rc_d;
-            wact <= bodyw & (vm ? '1 : v0q[64*int'(mw_i[LGW-1:0])+:64]);
+            wact <= bodyw & (qvm ? '1 : v0q[64*int'(mw_i[LGW-1:0])+:64]);
             mw_w <= mw_i;
             mw_i <= mw_i + 1'b1;
           end
@@ -1511,10 +1649,19 @@ module legend64_vec #(
             m_addr  <= {m_addr[63:3] + 61'd1, 3'b000};
             if (s_left_f == (VLW+1)'(sl_n)) req_q <= 1'b0;
           end
-          if (req_q && mem_fault) begin req_q <= 1'b0; s_fault <= 1'b1; end
-          if (!req_q && !rd_pend && ccnt == 4'd0) begin
+          if (req_q && mem_fault) begin
+            req_q <= 1'b0; s_fault <= 1'b1;
+            // fault-only-first: only whole elements of what was read are kept
+            if (q.ffirst) s_end <= (s_fpos >> q.eD) << q.eD;
+          end
+          if (!req_q && !rd_pend && sl_av == 4'd0) begin
             trap_vs <= VLW'(s_wpos >> q.eD);
             state   <= s_fault ? T_TRAP : T_DONE;
+            // fault-only-first, past the first element: the vector ends where the memory does
+            if (s_fault && q.ffirst && (s_wpos >> q.eD) != '0) begin
+              set_vl_q <= 1'b1; nvl_q <= (VLW+1)'(s_wpos >> q.eD);
+              state    <= T_DONE;
+            end
           end
         end
 

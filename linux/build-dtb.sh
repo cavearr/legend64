@@ -7,6 +7,7 @@
 #   TIMEBASE_HZ=12500000 ./build-dtb.sh      CPU/mtime clock, default 50000000
 #   BOOTARGS_NFS="..." / BOOTARGS_INITRAMFS="..."   replace a command line
 #   INITRD_ADDR=0x88000000                   where the boot monitor puts the initramfs
+#   RVV=1                                    the core has the vector extension ("v" in the ISA strings)
 # The initramfs variant records the exact initramfs size, so rerun this after
 # build-initramfs.sh.
 set -euo pipefail
@@ -21,6 +22,7 @@ dts=$here/dts/legend64-vc707.dts
 mkdir -p "$here/out"
 
 nfs_args=(-DTIMEBASE_HZ="$TIMEBASE_HZ")
+[ -n "${RVV:-}" ] && nfs_args+=(-DRVV)
 [ -n "${BOOTARGS_NFS:-}" ] && nfs_args+=(-DBOOTARGS="\"$BOOTARGS_NFS\"")
 $CPP "${nfs_args[@]}" "$dts" | $DTC -I dts -O dtb -o "$here/out/legend64-vc707.dtb" -
 

@@ -45,6 +45,12 @@ $(OUT)/coremark.elf: $(wildcard ../coremark/*.c) $(COMMON)
 	$(P)gcc $(BM_FLAGS) $(CM_FLAGS) -I../coremark -DTOTAL_DATA_SIZE=2000 -DPERFORMANCE_RUN=1 -DITERATIONS=$(CM_ITER) \
 	  -DFLAGS_STR='"$(CM_FLAGS)"' -o $@ $(COMMON) $(wildcard ../coremark/*.c)
 
+# vector kernels against the same in plain C (the C side is compiled without the vector extension)
+vbench: $(OUT)/vbench.hex
+$(OUT)/vbench.elf: $(wildcard ../vbench/*) $(COMMON)
+	@mkdir -p $(@D)
+	$(P)gcc $(BM_FLAGS) -O2 -fno-tree-loop-distribute-patterns -Wa,-march=rv64gcv -o $@ $(COMMON) ../vbench/vbench.c ../vbench/kernels.S
+
 isa: $(addprefix $(OUT)/isa/,$(addsuffix .hex,$(ISA)))
 
 # trap entry under interrupts and page faults (scripts/trapstress_legend64.sh)

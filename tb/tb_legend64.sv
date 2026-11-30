@@ -194,7 +194,7 @@ module tb;
         trap_dump <= 1;   // vstart changes with the trap: written out in the next cycle
       end
     end
-    if (vdebug && uut.g_vec.u_vec.w_be != 0) $display("%0d vw ad=%h be=%h d=%h st=%0d idx3=%0d", cycles, uut.g_vec.u_vec.w_ad, uut.g_vec.u_vec.w_be, uut.g_vec.u_vec.w_d, uut.g_vec.u_vec.state, uut.g_vec.u_vec.idx3);
+    if (vdebug && uut.g_vec.u_vec.w_be != 0) $display("%0d vw ad=%h be=%h d=%h st=%0d", cycles, uut.g_vec.u_vec.w_ad, uut.g_vec.u_vec.w_be, uut.g_vec.u_vec.w_d, uut.g_vec.u_vec.state);
     if (vdebug && uut.v_start && !uut.v_busy) $display("%0d vstart pc=%h insn=%h vl=%0d vtype=%h vstart=%0d", cycles, uut.ir_pc, uut.ir, uut.vl, uut.vtype, uut.vstart);
     if (cycles > max_cycles) finish_sim(64'hffff_fffe, "timeout");
   end

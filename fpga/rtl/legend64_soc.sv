@@ -25,7 +25,9 @@ module legend64_soc #(
     parameter int          CACHE_LINES_LOG2 = 10,   // cache size: 64-byte lines, so 10 is 64 KiB
     parameter int          TLB_ENTRIES      = 8,
     parameter bit          UART_WAIT_MEASURED = 1'b0,  // the UART idles until clk_meas_hz is known (see legend_uart16550)
-    parameter bit          MEM_SYNC = 1'b0             // the memory controller runs on clk (see legend_cache)
+    parameter bit          MEM_SYNC = 1'b0,            // the memory controller runs on clk (see legend_cache)
+    parameter bit          RVV = 1'b0,                 // the core has the vector extension (rtl/legend64_vec.sv)
+    parameter int          VLEN = 128
 ) (
     input  logic         clk,
     input  logic         rst,          // synchronous
@@ -94,7 +96,7 @@ module legend64_soc #(
     else     core_rst_n <= ddr_ready;
   end
 
-  legend64 #(.RESET_PC(64'h0000_0000_0001_0000), .TLB_ENTRIES(TLB_ENTRIES)) u_core (
+  legend64 #(.RESET_PC(64'h0000_0000_0001_0000), .TLB_ENTRIES(TLB_ENTRIES), .RVV(RVV), .VLEN(VLEN)) u_core (
       .clk, .rst_n(core_rst_n),
       .imem_req, .imem_addr, .imem_gnt, .imem_rvalid, .imem_rdata,
       .dmem_req, .dmem_we, .dmem_addr, .dmem_wdata, .dmem_be, .dmem_gnt, .dmem_rvalid, .dmem_rdata,
