@@ -29,11 +29,13 @@ module sd_model #(
 );
   logic [7:0] mem [0:BLOCKS * 512 - 1];
   bit log_on;
+  int bad_wr = 0, n_wr_seen = 0;
   int n_cmd = 0, n_cmd_crc = 0, n_unknown = 0, n_rd_blocks = 0, n_wr_blocks = 0, n_dat_crc = 0, n_acmd41 = 0,
       n_rd_cmds = 0, n_wr_cmds = 0, n_stop = 0, n_cmd23 = 0, n_wide_rd = 0, n_narrow_rd = 0, n_range = 0;
   initial begin
     cmd_o = 1; cmd_oe = 0; dat_o = 4'hf; dat_oe = 4'h0;
     log_on = $test$plusargs("sdlog");
+    void'($value$plusargs("sdbadwr=%d", bad_wr));
     for (int i = 0; i < BLOCKS * 512; i++) mem[i] = 8'h00;
   end
   function automatic int load(input string name);
@@ -260,6 +262,7 @@ module sd_model #(
       W_END: begin
         automatic bit ok = wrx[0] == wcrc[0] && (!wide || (wrx[1] == wcrc[1] && wrx[2] == wcrc[2] && wrx[3] == wcrc[3]));
         if (w_addr >= BLOCKS) begin ok = 0; n_range++; end
+        n_wr_seen++; if (n_wr_seen == bad_wr) ok = 0;     // (+sdbadwr=N: the Nth block written is refused as if its CRC were wrong)
         dq.push_back(8'h00); dq.push_back(8'h00);
         if (ok) begin
           for (int i = 0; i < 512; i++) mem[w_addr * 512 + i] = wbuf[i];
