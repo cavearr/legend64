@@ -30,6 +30,7 @@ module sd_model #(
   logic [7:0] mem [0:BLOCKS * 512 - 1];
   bit log_on;
   int bad_wr = 0, n_wr_seen = 0;
+  int w_gap = 0, w_gap_min = 1000000, n_nwr = 0;
   int n_cmd = 0, n_cmd_crc = 0, n_unknown = 0, n_rd_blocks = 0, n_wr_blocks = 0, n_dat_crc = 0, n_acmd41 = 0,
       n_rd_cmds = 0, n_wr_cmds = 0, n_stop = 0, n_cmd23 = 0, n_wide_rd = 0, n_narrow_rd = 0, n_range = 0;
   initial begin
@@ -236,8 +237,13 @@ module sd_model #(
         if (rx_n == 48) begin rx_on = 0; do_command(rx_sr); end
       end
     end
+    // the gap before a written block's start bit: N_WR, in card clocks since the end bit of the answer (or since
+    // the card stopped being busy with the block before); the standard asks for two at least
+    if (ws == W_START && dq.size() == 0 && rsp_q.size() == 0 && !cmd_oe && dat_oe == 4'h0) w_gap++; else if (ws != W_START || dq.size() != 0 || rsp_q.size() != 0 || cmd_oe) w_gap = 0;
     case (ws)
       W_START: if (dq.size() == 0 && dat_oe == 4'h0 && rsp_q.size() == 0 && (wide ? dat_i == 4'h0 : !dat_i[0])) begin
+        if (w_gap < w_gap_min) w_gap_min = w_gap;
+        if (w_gap < 3) begin n_nwr++; $display("@@ sd_model: a written block begins %0d clocks after the answer or the busy time (block %0d)", w_gap - 1, w_addr); end
         ws = W_DATA; wn = 0; state = 6;
         for (int l = 0; l < 4; l++) begin wcrc[l] = 0; wrx[l] = 0; end
       end
