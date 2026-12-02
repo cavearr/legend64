@@ -13,6 +13,7 @@
 #   VIDEO=lowrisc-fb                         its graphics instead: a 1024 x 768 frame buffer of 256 colours
 #   PHY=1                                    the Ethernet PHY on the MAC's MDIO (a bitstream that has it)
 #   SD_HZ=12500000                           with SD=1: the card's fastest clock, default 25000000
+#   RVV=1                                    the core has the vector extension ("v" in the ISA strings)
 # The initramfs variant records the exact initramfs size, so rerun this after
 # build-initramfs.sh.
 set -euo pipefail
@@ -32,6 +33,7 @@ if [ "${SD:-0}" = 1 ]; then CPP="$CPP -DLEGEND_SD"; elif [ "${SD:-0}" = lowrisc 
 mkdir -p "$here/out"
 
 nfs_args=(-DTIMEBASE_HZ="$TIMEBASE_HZ")
+[ -n "${RVV:-}" ] && nfs_args+=(-DRVV)
 [ -n "${BOOTARGS_NFS:-}" ] && nfs_args+=(-DBOOTARGS="\"$BOOTARGS_NFS\"")
 $CPP "${nfs_args[@]}" "$dts" | $DTC -I dts -O dtb -o "$here/out/legend64-vc707.dtb" -
 
@@ -39,7 +41,7 @@ rd=$here/out/initramfs.cpio.gz
 if [ -f "$rd" ]; then
     size=$(stat -c %s "$rd")
     end=$(printf '0x%x' $((INITRD_ADDR + size)))
-    $CPP -DTIMEBASE_HZ="$TIMEBASE_HZ" -DBOOTARGS="\"$BOOTARGS_INITRAMFS\"" \
+    $CPP ${RVV:+-DRVV} -DTIMEBASE_HZ="$TIMEBASE_HZ" -DBOOTARGS="\"$BOOTARGS_INITRAMFS\"" \
          -DINITRD_START="$INITRD_ADDR" -DINITRD_END="$end" "$dts" \
         | $DTC -I dts -O dtb -o "$here/out/legend64-vc707-initramfs.dtb" -
     echo "initramfs variant: initrd $INITRD_ADDR..$end ($size bytes)"

@@ -4,6 +4,19 @@ Roughly in priority order within each section. Measurements are from the VC707 a
 
 ## In progress
 
+- **The vector extension on the board.** `rtl/legend64_vec.sv` (V 1.0, VLEN 128) passes its
+  lockstep runs against QEMU, the interrupt runs and `linux/vtest` under Linux on the simulated
+  SoC (README, "The vector extension"), and the core with it routes at 100 MHz out of context.
+  On the board (2026-12-02): the 50 MHz Vivado bitstream with `RVV` meets timing (+0.379 ns,
+  33.8k LUTs for the SoC), `linux/vtest` passes as init (`fpga/scripts/board_vtest.sh`) and
+  under Debian over NFS with the kernel built with `CONFIG_RISCV_ISA_V=y`
+  (`fpga/scripts/board_rvv_debian.sh`). Still to do: faster clocks; Debian's own vector code
+  paths (glibc's string functions pick them through hwprobe) under load; the boot ROM's TFTP
+  boot still fetches the kernel and device tree without `v`. The open flow has not seen the unit.
+  Ideas for speed once it runs: shifts and the saturating adds a word at a time like the plain
+  adds; a second pipelined multiplier stage shared with widening multiplies of 8- and 16-bit
+  elements; divide that stops at the dividend's width; loads that keep requesting when the
+  memory answers a cycle late (`+dlat=1` costs unit-stride loads a cycle a word today).
 - **Reserve boot and settings in flash:** a JFFS2 filesystem in the flash's `reserve` partition
   (12 MiB) holding a settings file (MAC address, IP address, TFTP server, boot order) and a
   reserve kernel with a small root for when the network is away. The read-only JFFS2 reader is

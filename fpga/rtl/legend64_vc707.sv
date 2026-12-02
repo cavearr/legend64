@@ -65,6 +65,7 @@ module legend64_vc707 #(
     // between cache and controller, and the DDR3 pins at four times the core clock whatever
     // that is -- changing the controller PLL's dividers changes both together. SYS_DIV is unused.
     parameter bit          SYNC_CLK         = 1'b0,
+    parameter bit          RVV              = 1'b0,  // the vector extension (VLEN 128)
     parameter bit          DUAL_ISSUE       = 1'b0,  // the core takes two instructions a cycle (see legend64)
     parameter bit          LATE_ALU         = 1'b1,  // with DUAL_ISSUE: see legend64
     parameter bit          LINKED_MEM       = 1'b1,  // with DUAL_ISSUE: see legend64
@@ -337,7 +338,7 @@ module legend64_vc707 #(
   legend64_soc #(.CLK_HZ(CLK_HZ), .BUILD_ID(BUILD_ID), .BOOT_HEX(BOOT_HEX),
                 .CACHE_LINES_LOG2(CACHE_LINES_LOG2), .TLB_ENTRIES(TLB_ENTRIES),
                 .UART_WAIT_MEASURED(1'b1), .MEM_SYNC(SYNC_CLK), .DUAL_ISSUE(DUAL_ISSUE),
-                .LATE_ALU(LATE_ALU), .LINKED_MEM(LINKED_MEM)) u_soc (
+                .LATE_ALU(LATE_ALU), .LINKED_MEM(LINKED_MEM), .RVV(RVV)) u_soc (
       .clk(clk_sys), .rst(rst_sys), .ddr_ready(ddr_ready || LITEDRAM), .ddr_soft(LITEDRAM),
       .clk_meas_hz,
       .mem_req, .mem_we, .mem_addr, .mem_wdata, .mem_ack, .mem_rdata,

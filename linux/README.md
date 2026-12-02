@@ -317,3 +317,24 @@ Points for the RTL author (from what the software was seen to do):
   the boot monitor could pass an `rng-seed` in `/chosen` if early randomness
   turns out to be slow.
 
+## The vector extension
+
+A bitstream built with `RVV` (see the top-level README) needs three things here:
+
+* `CONFIG_RISCV_ISA_V=y` and `CONFIG_RISCV_ISA_V_DEFAULT_ENABLE=y` in `kernel/legend64.fragment`
+  (in place of `# CONFIG_RISCV_ISA_V is not set`), then `./build-kernel.sh regen-defconfig` and
+  `./build-kernel.sh`;
+* the device tree with `v` in its ISA strings: `RVV=1 ./build-dtb.sh`;
+* nothing in OpenSBI: the kernel turns `sstatus.VS` on itself, per process, at the first vector
+  instruction.
+
+`vtest/` is a test of exactly that, without a C library, as the `/init` of a one-file initramfs:
+vector kernels against C, vector stores and loads on pages never touched (page faults in the
+middle of instructions), and three processes holding patterns in all 32 vector registers
+across preemption. `vtest/build.sh` builds it, its initramfs and its device tree into
+`build/linux-rvv/`; on the simulated SoC (about a quarter of an hour):
+
+    VERILATOR_ARGS=-GRVV=1 scripts/build_soc_sim.sh fpga/tb/tb_linux.sv linux_tb_rvv
+    build/sim/linux_tb_rvv +load0=linux/out/fw_jump.bin@80000000 +load1=<Image with ISA_V>@80200000 \
+        +load2=build/linux-rvv/legend64-rvv.dtb@86000000 +load3=build/linux-rvv/initramfs.cpio.gz@88000000 +until=VTEST
+

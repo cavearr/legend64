@@ -1,0 +1,132 @@
+{
+  "blackboxes": [
+    "BUFG",
+    "FDCE",
+    "FDPE",
+    "GTXE2_CHANNEL",
+    "IBUFDS",
+    "IBUFDS_GTE2",
+    "IDELAYCTRL",
+    "IDELAYE2",
+    "IOBUF",
+    "IOBUFDS",
+    "ISERDESE2",
+    "MMCME2_ADV",
+    "MMCME2_BASE",
+    "OBUFDS",
+    "ODELAYE2",
+    "OSERDESE2",
+    "PLLE2_ADV"
+  ],
+  "capacity": {
+    "BUFG": 32,
+    "DSP": 2800,
+    "FF": 607200,
+    "IO": 700,
+    "LUT": 303600,
+    "LUTRAM": 130800,
+    "RAMB36": 1030
+  },
+  "defines": [
+    "SYNTHESIS"
+  ],
+  "device": "xc7vx485t",
+  "family": "virtex7",
+  "incdirs": [
+    "../fpga/rtl"
+  ],
+  "lvs_equiv": "{builds}/fasm2netlist/lvs_equiv",
+  "name": "legend64 RV64GC on the VC707 (LiteDRAM, SGMII)",
+  "nextpnr": "{builds}/nextpnr/nextpnr-himbaechel",
+  "nextpnr_flags": "--placer-heap-timingweight 100 --placer-heap-congestion-spread -o 'delay-matrix={root}/projects/vc707_romlinux-src/delay-matrix-xc7vx485t.txt' --router router2 -o hold-fix=8 --timing-allow-fail",
+  "openfpgaloader": "{prefix}/bin/openFPGALoader",
+  "options": {
+    "pnr.allow_fail": "1",
+    "pnr.cong_spread": "1",
+    "pnr.delay_matrix": "{root}/projects/vc707_romlinux-src/delay-matrix-xc7vx485t.txt",
+    "pnr.hold_fix": "8",
+    "pnr.router": "router2",
+    "pnr.timingweight": "100",
+    "pnr.clock_tree": "on",
+    "pnr.bram_place": "on",
+    "synth.warn.WIDTHTRUNC": "1",
+    "synth.warn.WIDTHEXPAND": "1",
+    "synth.warn.MULTIDRIVEN": "1",
+    "synth.warn.BLKANDNBLK": "1",
+    "synth.warn.PINMISSING": "1",
+    "synth.warn.UNOPTFLAT": "1",
+    "synth.warn.TIMESCALEMOD": "1",
+    "synth.warn.SPECIFYIGN": "1"
+  },
+  "part": "xc7vx485tffg1761-2",
+  "prjxray_db": "{deps}/prjxray-db",
+  "sources": [
+    "../rtl/legend64.sv",
+    "../rtl/legend64_rvc.sv",
+    "../rtl/legend64_fpu.sv",
+    "../fpga/rtl/legend_uart16550.sv",
+    "../fpga/rtl/legend_plic.sv",
+    "../fpga/rtl/legend_eth.sv",
+    "../fpga/rtl/legend_ram.sv",
+    "../fpga/rtl/legend_cache.sv",
+    "../fpga/rtl/litedram_line_adapter.sv",
+    "../fpga/rtl/legend64_soc.sv",
+    "../fpga/rtl/legend_sgmii.sv",
+    "../fpga/rtl/legend64_vc707.sv",
+    "../fpga/rtl/legend_flash.sv",
+    "../build/synthgui/litedram_core_open_legend64_d75.v",
+    "{root}/projects/vc707_ethmin-src/liteeth_sgmii_phy.v",
+    "{root}/projects/vc707_ethmin-src/eth_mac_1g.sv",
+    "{root}/projects/vc707_ethmin-src/axis_gmii_rx.sv",
+    "../fpga/third_party/verilog-ethernet/axis_gmii_tx.sv",
+    "{root}/projects/vc707_ethmin-src/rgmii_lfsr.sv"
+  ],
+  "srcdir": "../fpga/rtl",
+  "sta": "{prefix}/bin/sta",
+  "steps": [
+    {
+      "command": "MEM_INIT_DIR={srcdir} VERILATOR_ROOT={verilator_root} {verilator} -Wno-fatal --quiet {defines} {params} {incdirs} --top-module {top} --struct-only-report {blackboxes} --map-only-output {json} --map-only-verilog {work}/{top}_mapped.v --map-only-edif {edif} --Mdir {work}/obj {xilinx_stubs} {sources}",
+      "id": "synth",
+      "label": "Synthesize"
+    },
+    {
+      "command": "{nextpnr} --device {part} -o xdc={xdc} --json {json} -o fasm={fasm} -o placement={placement} --write {routed} --sdf {sdf} {nextpnr_flags} --chipdb /home/jonathan/synthgui/runs/2026-11-10-rebase/chipdb-cal.bin",
+      "id": "pnr",
+      "label": "Place & Route"
+    },
+    {
+      "id": "fom",
+      "label": "Block RAM merit",
+      "command": "{bram_fom} --netlist {json} --tilegrid {prjxray_db}/{family}/{device}/tilegrid.json --delay-matrix {delay_matrix_file} {top}={placement}"
+    },
+    {
+      "command": "{sta_prep} --json {routed} --sdf {sdf} --log {work}/pnr.log --out {work}/sta && cd {work}/sta && {sta} -no_splash -exit sta.tcl",
+      "id": "sta",
+      "label": "OpenSTA"
+    },
+    {
+      "command": "mkdir -p {work}/lvs && {tileverilog} --fasm {fasm} --db {prjxray_db}/{family} --device {device} --xdc {xdc} --part {part} --out {work}/lvs/fabric.v --model-out {work}/lvs/tile_model.v && {tileverilog} --fasm {fasm} --db {prjxray_db}/{family} --device {device} --xdc {xdc} --part {part} --placement {placement} --gold-json {json} --out {work}/lvs/fabric_named.v && {lvs_equiv} --gold {json} --gold-top {top} --gate {work}/lvs/fabric.v --gate-top fabric --placement {placement} --db {prjxray_db}/{family} --device {device} --quiet",
+      "id": "lvs",
+      "label": "LVS"
+    },
+    {
+      "command": "{fasm2frames} --part {part} --db-root {prjxray_db}/{family} {fasm} {work}/{top}.frames && {frames2bit} --part_file {prjxray_db}/{family}/{part}/part.yaml --part_name {part} --frm_file {work}/{top}.frames --output_file {bit}",
+      "id": "bit",
+      "label": "Bitstream"
+    },
+    {
+      "command": "{openfpgaloader} --cable digilent --freq 15000000 {bit}",
+      "id": "program",
+      "label": "Program"
+    }
+  ],
+  "tileverilog": "{builds}/fasm2netlist/tileverilog",
+  "top": "legend64_vc707",
+  "verilator": "/home/jonathan/riscv/build/verilator-synth-build/bin/verilator_bin",
+  "verilator_root": "/home/jonathan/riscv/build/verilator-synth",
+  "work": "../build/synthgui/legend64_d75",
+  "xdc": "legend64_d75_open.xdc",
+  "xilinx_stubs": "{root}/xc7/cells_sim.v {root}/xc7/cells_xtra.v",
+  "bram_fom_budget": "6100/5400",
+  "params": "-GLITEDRAM=1 -GDUAL_ISSUE=1 -GSYS_DIV=13.333 -GCLK_HZ=75000000 -GBUILD_ID=24064 -GRECONFIG=0 -GCACHE_LINES_LOG2=14 -GTLB_ENTRIES=8 -GSYNC_CLK=1 -GBOOT_HEX='\"/home/jonathan/riscv/build/fpga75/boot.hex\"' --map-only-sdc ../../../synthgui/legend64_d75_synth.sdc --map-only-pins ../../../synthgui/legend64_d75_open.xdc --map-only-timing-report legend64_vc707_timing.rpt --map-only-timing-iterations 2 --map-only-max-fanout 32 --map-only-bram-x2-x4"
+}

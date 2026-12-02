@@ -72,11 +72,19 @@
 			compatible = "legend,legend64", "riscv";
 			reg = <0>;
 			status = "okay";
-			/* No Zicntr (no time CSR), Zihpm, Sstc, Zb*, V, Zicbo*, PMP. */
+			/* No Zicntr (no time CSR), Zihpm, Sstc, Zb*, Zicbo*, PMP. V (VLEN 128)
+			 * only in a bitstream built with it: build-dtb.sh RVV=1. */
+#ifdef RVV
+			riscv,isa = "rv64imafdcv_zicsr_zifencei";
+			riscv,isa-base = "rv64i";
+			riscv,isa-extensions = "i", "m", "a", "f", "d", "c", "v",
+					       "zicsr", "zifencei";
+#else
 			riscv,isa = "rv64imafdc_zicsr_zifencei";
 			riscv,isa-base = "rv64i";
 			riscv,isa-extensions = "i", "m", "a", "f", "d", "c",
 					       "zicsr", "zifencei";
+#endif
 			mmu-type = "riscv,sv39";
 			clock-frequency = <TIMEBASE_HZ>;
 

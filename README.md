@@ -10,7 +10,7 @@ it from an NFS root.
 
 | Directory | |
 |---|---|
-| `rtl/` | the core: `legend64.sv`, its FPU and compressed-instruction decoder |
+| `rtl/` | the core: `legend64.sv`, its FPU, compressed-instruction decoder and vector unit |
 | `tb/`, `scripts/`, `sw/` | core testbenches, ISA-test and QEMU-lockstep scripts, benchmarks |
 | `fpga/` | the SoC (`rtl/`), constraints, Vivado build script, boot monitor (`sw/`), testbenches, board scripts, the LiteDRAM configuration and generated core, and a corrected copy of the MAC's transmit side (`third_party/`) |
 | `synthgui/` | the same design as a project for synthgui's open flow (its Verilator-based mapper, nextpnr, prjxray), and patches for that mapper |
@@ -98,6 +98,67 @@ node in the device tree.
   The card's clock is limited to 25 MHz (`SD_HZ` to change it).
 * The card-detect pin is taken as low with a card in the slot (`SD_DET_HIGH` in `legend64_vc707.sv`
   for the other sense); `c` shows which it is.
+## The vector extension
+
+`rtl/legend64_vec.sv` adds V 1.0 (VLEN 128; `RVV` and `VLEN` are parameters of the core) as a
+sequenced unit beside the execute stage, the way the FPU is one: the core holds a vector
+instruction in X while the unit runs it, so nothing else in the pipeline changed, and without
+`RVV` the core is what it was. It is built for an FPGA rather than for speed at any price:
+
+* the 32 registers are 64-bit words in LUT RAM with byte write enables (288 LUTs as memory);
+  elements masked off or past `vl` are simply not written;
+* most instructions go one element a cycle through a 64-bit datapath (read, operate, round and
+  saturate, write: a four-stage pipeline of the unit's own); add, subtract, logic, min/max,
+  merge, move and the integer compares go a 64-bit word of elements a cycle, mask instructions
+  64 mask bits a cycle, and unit-stride loads and stores (fault-only-first, whole-register and
+  mask ones too) one bus word a cycle whatever their alignment;
+* multiply uses one 65x65 multiplier (16 DSP blocks), divide one bit a cycle, and floating point
+  the core's own FPU, an element at a time;
+* loads and stores go through the core's data port and translation; a page fault ends the
+  instruction with `vstart` at the element, and it resumes from there. Interrupts are taken
+  between vector instructions, not inside them.
+
+Encodings the specification reserves raise illegal instruction, including the rule that a
+register is a source at one element width only (and the mask is a source one bit wide).
+
+Checked in simulation against QEMU 10.2, every register after every instruction:
+
+| | |
+|---|---|
+| `scripts/vrandom_legend64.sh` | random programs of legal vector instructions (`scripts/gen_vrandom.py`: integer, fixed point, multiply, divide, mask, permutation, floating point, conversions, loads and stores, configuration) run on QEMU and on the core; integer registers, all vector registers, `vl`, `vtype`, `vstart`, `vxsat`, `vxrm` compared after each instruction (`scripts/lockstep_qemu.py`). Group `fault`: data through a page that comes and goes, so instructions stop at page faults and resume; `fuzz`, `fuzzmem`: any encoding at all, legal or not. `LOCKSTEP_SIM_ARGS=+jitter` for random bus timing. |
+| `scripts/vintr_legend64.sh` | the same programs with a timer interrupt every 30 to 157 cycles: the trace of the program must not change |
+| `linux/vtest/` | under Linux 6.18 with `CONFIG_RISCV_ISA_V` on the simulated SoC (`fpga/tb/tb_linux.sv -GRVV=1`): vector kernels against C, loads and stores into pages never touched, and three processes keeping patterns in all 32 registers across preemption |
+
+Where QEMU and the specification part, the generator stays away and says why in a comment:
+QEMU runs some reserved operand overlaps, leaves `vstart` alone when it is at or past `vl`,
+and its fault-only-first loads differ in what they do to a cut-off element.
+
+Cycles on the core's testbench (`make -C sw/rv64 vbench`), each kernel in assembly as a C library
+or a compiler writes it, against the same in C at `-O2` for RV64GC:
+
+| kernel | scalar | vector | |
+|---|---|---|---|
+| memcpy, 1024 bytes | 782 | 431 | 1.8x |
+| memset, 1024 bytes | 531 | 268 | 2.0x |
+| strlen, 1000 characters (scalar: a word at a time) | 1037 | 537 | 1.9x |
+| add, 256 x int32 | 2320 | 800 | 2.9x |
+| y += a * x, 256 x int32 | 2579 | 1442 | 1.8x |
+| dot product, 256 x int32 | 2319 | 1351 | 1.7x |
+| y += a * x, 128 x double | 2452 | 2083 | 1.2x |
+
+Size and speed of the core alone, out of context for the VC707's part, placed and routed by
+Vivado 2020.1 at 100 MHz (`fpga/scripts/core_ooc.tcl`):
+
+| | LUTs | flip-flops | DSP blocks | slack at 10 ns |
+|---|---|---|---|---|
+| RV64GC | 14,610 | 5,638 | 25 | +0.60 ns |
+| with the vector extension | 25,226 | 8,302 | 41 | +0.14 ns |
+
+(the vector unit itself: 11,666 LUTs, 2,631 flip-flops, 16 DSP blocks; the worst path with it
+is still the core's multiplier). On the VC707 at 50 MHz (Vivado, +0.379 ns) `linux/vtest` passes as init and under Debian with the vector kernel (`fpga/scripts/board_rvv_debian.sh`). The
+SoC and the board top take `RVV` (default off: `fpga/scripts/build.tcl`'s last argument), the
+device tree has the ISA strings for it (`linux/build-dtb.sh` with `RVV=1`), and the kernel
+needs `CONFIG_RISCV_ISA_V=y` in `linux/kernel/legend64.fragment`.
 
 ## Dependencies
 
