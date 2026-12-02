@@ -123,7 +123,7 @@ Vivado 2020.1 at 100 MHz (`fpga/scripts/core_ooc.tcl`):
 | with the vector extension | 25,226 | 8,302 | 41 | +0.14 ns |
 
 (the vector unit itself: 11,666 LUTs, 2,631 flip-flops, 16 DSP blocks; the worst path with it
-is still the core's multiplier). Not done yet: a bitstream with it and a run on the board. The
+is still the core's multiplier). On the VC707 at 50 MHz (Vivado, +0.379 ns) `linux/vtest` passes as init and under Debian with the vector kernel (`fpga/scripts/board_rvv_debian.sh`). The
 SoC and the board top take `RVV` (default off: `fpga/scripts/build.tcl`'s last argument), the
 device tree has the ISA strings for it (`linux/build-dtb.sh` with `RVV=1`), and the kernel
 needs `CONFIG_RISCV_ISA_V=y` in `linux/kernel/legend64.fragment`.

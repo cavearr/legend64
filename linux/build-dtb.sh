@@ -30,7 +30,7 @@ rd=$here/out/initramfs.cpio.gz
 if [ -f "$rd" ]; then
     size=$(stat -c %s "$rd")
     end=$(printf '0x%x' $((INITRD_ADDR + size)))
-    $CPP -DTIMEBASE_HZ="$TIMEBASE_HZ" -DBOOTARGS="\"$BOOTARGS_INITRAMFS\"" \
+    $CPP ${RVV:+-DRVV} -DTIMEBASE_HZ="$TIMEBASE_HZ" -DBOOTARGS="\"$BOOTARGS_INITRAMFS\"" \
          -DINITRD_START="$INITRD_ADDR" -DINITRD_END="$end" "$dts" \
         | $DTC -I dts -O dtb -o "$here/out/legend64-vc707-initramfs.dtb" -
     echo "initramfs variant: initrd $INITRD_ADDR..$end ($size bytes)"
