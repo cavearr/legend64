@@ -75,8 +75,8 @@ its DMA on the cache's device port after the Ethernet MAC. It is in the bitstrea
 (`LEGEND_SD=0` to `fpga/scripts/build.tcl` leaves it out).
 
 On the board this host answered the card's commands but got no data from it, and it has not been taken
-further. The slot that works is lowRISC's SD host, in the lowRISC FPGA repository's `board/vc707` (branch
-`legend64-vc707`; its README has the detail): the same system with that host at `0x4000_8000`, built there
+further. The slot that works is lowRISC's SD host, in `board/vc707` of a fork of lowRISC's FPGA repository
+(https://github.com/jrrk2/lowrisc-fpga, branch `legend64-vc707`; its README has the detail): the same system with that host at `0x4000_8000`, built there
 with `make bitstream` against this checkout. Two cards run Debian 13 from it, started by the monitor from
 the card's FAT partition (directory `LEGEND64` with `FW_JUMP.BIN`, `IMAGE` and `LEGEND64.DTB`). On this side
 it needs the monitor built with `-DLOWRISC_SD`, the device tree from `SD=lowrisc linux/build-dtb.sh` and the
