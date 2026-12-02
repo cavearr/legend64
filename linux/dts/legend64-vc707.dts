@@ -10,6 +10,8 @@
  *   INITRD_START / INITRD_END   when defined, describe a preloaded initramfs
  *   LEGEND_SD     the SD card slot with LiteX's host (build-dtb.sh SD=1); LEGEND_SD_HZ: the card's fastest
  *                 clock, default 25 MHz
+ *   LOWRISC_VIDEO lowRISC's text display on HDMI (build-dtb.sh VIDEO=lowrisc: the lowrisc-chip VC707 system)
+ *   LOWRISC_FB    the same display's graphics in place of its text (build-dtb.sh VIDEO=lowrisc-fb)
  *   LOWRISC_SD    the SD card slot with lowRISC's host (build-dtb.sh SD=lowrisc: the lowrisc-chip VC707 system);
  *                 LEGEND_SD_HZ: the card's fastest clock, default an eighth of the system clock
  */
@@ -182,7 +184,7 @@
 		 */
 		mmc0: mmc@40008000 {
 			compatible = "lowrisc-mmc";
-			reg = <0x0 0x40008000 0x0 0x8000>;
+			reg = <0x0 0x40008000 0x0 0x5000>;	/* (above the buffer are the display's registers) */
 			clocks = <&sys_clk>;
 			vmmc-supply = <&vreg_mmc>;
 			bus-width = <4>;
@@ -192,6 +194,30 @@
 #endif
 			interrupt-parent = <&plic>;
 			interrupts = <4>;
+		};
+
+#endif
+#ifdef LOWRISC_VIDEO
+		/*
+		 * lowRISC's text display on the HDMI connector (lowrisc-chip fpga/board/vc707: video_periph.sv),
+		 * 128 columns by 32 rows, with its console driver (lowrisc_con.c there): the text at 0x4000_4000,
+		 * the registers at 0x4000_e000. "console=tty0" on the command line puts the kernel's messages on it.
+		 */
+		display@40004000 {
+			compatible = "lowrisc-vga";
+			reg = <0x0 0x40004000 0x0 0x4000>, <0x0 0x4000e000 0x0 0x1000>;
+		};
+
+#endif
+#ifdef LOWRISC_FB
+		/*
+		 * The same display's graphics (lowrisc_fb.c there): a frame buffer of 1024 x 768 bytes at
+		 * 0x4010_0000, a pixel each, 256 colours; the display's registers at 0x4000_e000. In place of
+		 * the text console's node: the frame buffer console writes the kernel's messages ("console=tty0").
+		 */
+		framebuffer@40100000 {
+			compatible = "lowrisc-fb";
+			reg = <0x0 0x40100000 0x0 0xc0000>, <0x0 0x4000e000 0x0 0x1000>;
 		};
 
 #endif

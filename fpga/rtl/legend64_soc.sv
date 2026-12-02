@@ -29,6 +29,7 @@ module legend64_soc #(
     parameter bit          DUAL_ISSUE = 1'b0,          // the core takes two instructions a cycle (see legend64)
     parameter bit          LATE_ALU   = 1'b1,          // with DUAL_ISSUE: see legend64
     parameter bit          LINKED_MEM = 1'b1,           // with DUAL_ISSUE: two accesses to one cache line together
+    parameter int          DCSR_AW = 16,                // the register port at 0x4000_0000 is 2**DCSR_AW bytes (16: 64 KiB)
     // Main memory is 2^MEM_ADDR_BITS bytes at 0x8000_0000 (30: the VC707's 1 GiB). The decode keeps
     // the whole gigabyte, so a smaller memory repeats through it; mem_addr's upper bits are zero.
     parameter int          MEM_ADDR_BITS = 30,
@@ -57,7 +58,7 @@ module legend64_soc #(
     // controller's clock domain, like the line port above
     output logic         dcsr_req,
     output logic         dcsr_we,
-    output logic [13:0]  dcsr_addr,    // word index
+    output logic [DCSR_AW-3:0] dcsr_addr,    // word index
     output logic [31:0]  dcsr_wdata,
     input  logic         dcsr_ack,     // asynchronous
     input  logic [31:0]  dcsr_rdata,
@@ -277,7 +278,7 @@ module legend64_soc #(
   assign sel_uart = b_addr[31:3]  == 29'h1000_0000 >> 3;
   assign sel_plic = b_addr[31:26] == 6'h03;                 // 0x0c00_0000 .. 0x0fff_ffff
   assign sel_eth  = b_addr[31:12] == 20'h30000;
-  assign sel_dcsr = b_addr[31:16] == 16'h4000;
+  assign sel_dcsr = b_addr[31:DCSR_AW] == 32'h4000_0000 >> DCSR_AW;
   assign sel_flash = b_addr[31:27] == 5'h0c;                // 0x6000_0000 .. 0x67ff_ffff
   assign b_done   = sel_dcsr ? dcsr_gnt : sel_flash ? fl_gnt : 1'b1;
   assign mmio_gnt = !b_v || b_done;
@@ -300,7 +301,7 @@ module legend64_soc #(
   logic        dcsr_q_wide;
   assign dcsr_be      = b_be;
   assign dcsr_wdata64 = b_wdata;
-  assign dcsr_addr  = b_addr[15:2];
+  assign dcsr_addr  = b_addr[DCSR_AW-1:2];
   assign dcsr_we    = b_we;
   assign dcsr_wdata = wr32;
   assign dcsr_gnt   = dcsr_req && dcsr_ack_s[1];

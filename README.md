@@ -82,6 +82,13 @@ the card's FAT partition (directory `LEGEND64` with `FW_JUMP.BIN`, `IMAGE` and `
 it needs the monitor built with `-DLOWRISC_SD`, the device tree from `SD=lowrisc linux/build-dtb.sh` and the
 Linux driver `lowrisc_sd.c` from that directory. The rest of this section is the LiteSDCard host.
 
+The same system there has lowRISC's text display and a 1024 x 768 frame buffer of 256 colours on the board's
+HDMI connector, with Linux's console, its frame buffer and Debian's X server on them. On this side: the
+register port at `0x4000_0000` is 2**`DCSR_AW` bytes (`legend64_soc`, 64 KiB unless a board asks for more),
+the monitor built with `-DLOWRISC_HID` shows its output on the screen and tests the frame buffer (`v`), and
+`VIDEO=lowrisc` or `VIDEO=lowrisc-fb` to `linux/build-dtb.sh` puts the text console's or the frame buffer's
+node in the device tree.
+
 * The monitor's `c` reports the slot and reads the card (registers, interrupt, card detect,
   initialisation, the SCR and block 0 by DMA); it writes nothing to the card.
 * Simulation, with a card model: `make -C fpga/sw OUT=$PWD/build/fpga $PWD/build/fpga/boot_sdsim.hex`,

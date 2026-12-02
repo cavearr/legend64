@@ -103,7 +103,13 @@ static const struct { const char *name; uint64_t addr; } boot_files[] = {
 };
 static uint32_t n_arp, n_ping, n_rx, n_tx, n_load, rx_next, rx_tail, tx_next;
 
+#ifdef LOWRISC_HID                 // lowRISC's text display (lowrisc-chip fpga/board/vc707): what goes to the UART is shown on it too
+#include "lowrisc_hid.h"
+#endif
 static void putch(int c) {
+#ifdef LOWRISC_HID
+  hid_putc(c);
+#endif
   if (c == '\n') putch('\r');
   while (!(UART_LSR & 0x20)) ;
   UART_THR = c;
@@ -740,6 +746,9 @@ int main(void) {
     else if (c == 's') { putch('\n'); sd_boot(1); }                      // start the system on the SD card
 #endif
     else if (c == 'p') { putch('\n'); phy_dump(); }                       // the Ethernet PHY's registers
+#ifdef LOWRISC_HID
+    else if (c == 'v') { putch('\n'); hid_fb_test(); }                   // the display's graphics: test and a picture
+#endif
     else if (c == 'c') { putch('\n'); sd_report(); }                      // the SD card slot: reads only
 #ifdef SD_WRITE_TEST
     else if (c == 'C') { putch('\n'); sd_write_test(); }
