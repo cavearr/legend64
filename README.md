@@ -133,6 +133,10 @@ Where QEMU and the specification part, the generator stays away and says why in 
 QEMU runs some reserved operand overlaps, leaves `vstart` alone when it is at or past `vl`,
 and its fault-only-first loads differ in what they do to a cut-off element.
 
+`sw/vbench/vdemo.c` runs the same kernels as a Linux program (no C library) and times them against C
+with the kernel's clock: on the VC707 at 75 MHz with dual issue (the lowrisc-chip system, bitstream 00003019)
+a 32-bit add of 4096 elements is 2.4 to 2.7 times as fast, `y += a x` 1.1 to 1.3.
+
 Cycles on the core's testbench (`make -C sw/rv64 vbench`), each kernel in assembly as a C library
 or a compiler writes it, against the same in C at `-O2` for RV64GC:
 
