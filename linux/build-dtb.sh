@@ -9,6 +9,7 @@
 #   INITRD_ADDR=0x88000000                   where the boot monitor puts the initramfs
 #   SD=1                                     with the SD card slot (/dev/mmcblk0): only for a bitstream that has it
 #   SD=lowrisc                               the same with lowRISC's SD host (the lowrisc-chip VC707 system)
+#   SD=lowrisc-sdhci                         the same slot through the SD Host Controller standard's registers (bitstream 00003020 on)
 #   VIDEO=lowrisc                            lowRISC's text display on HDMI (the lowrisc-chip VC707 system)
 #   VIDEO=lowrisc-fb                         its graphics instead: a 1024 x 768 frame buffer of 256 colours
 #   PHY=1                                    the Ethernet PHY on the MAC's MDIO (a bitstream that has it)
@@ -25,7 +26,7 @@ TIMEBASE_HZ=${TIMEBASE_HZ:-50000000}
 INITRD_ADDR=${INITRD_ADDR:-0x88000000}
 BOOTARGS_INITRAMFS=${BOOTARGS_INITRAMFS:-console=ttyS0,115200 earlycon rdinit=/init}
 dts=$here/dts/legend64-vc707.dts
-if [ "${SD:-0}" = 1 ]; then CPP="$CPP -DLEGEND_SD"; elif [ "${SD:-0}" = lowrisc ]; then CPP="$CPP -DLOWRISC_SD"; fi
+if [ "${SD:-0}" = 1 ]; then CPP="$CPP -DLEGEND_SD"; elif [ "${SD:-0}" = lowrisc ]; then CPP="$CPP -DLOWRISC_SD"; elif [ "${SD:-0}" = lowrisc-sdhci ]; then CPP="$CPP -DLOWRISC_SD -DLOWRISC_SDHCI"; fi
 [ "${PHY:-0}" = 1 ] && CPP="$CPP -DLEGEND_PHY"
 [ "${VIDEO:-0}" = lowrisc ] && CPP="$CPP -DLOWRISC_VIDEO"
 [ "${VIDEO:-0}" = lowrisc-fb ] && CPP="$CPP -DLOWRISC_FB"

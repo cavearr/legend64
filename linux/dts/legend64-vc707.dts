@@ -14,6 +14,7 @@
  *   LOWRISC_FB    the same display's graphics in place of its text (build-dtb.sh VIDEO=lowrisc-fb)
  *   LOWRISC_SD    the SD card slot with lowRISC's host (build-dtb.sh SD=lowrisc: the lowrisc-chip VC707 system);
  *                 LEGEND_SD_HZ: the card's fastest clock, default an eighth of the system clock
+ *   LOWRISC_SDHCI with LOWRISC_SD: the slot through the standard host controller's registers (SD=lowrisc-sdhci)
  */
 #ifndef TIMEBASE_HZ
 #define TIMEBASE_HZ 50000000
@@ -190,6 +191,21 @@
 		 * at 0x4000_c000. The slot's detect switch is not connected on this board: the card is polled.
 		 * A kernel given this node must only be started on a bitstream that has the SD host.
 		 */
+#ifdef LOWRISC_SDHCI
+		/*
+		 * The same slot through the SD Host Controller standard's registers, which the host has at
+		 * 0x4000_8100 from bitstream 00003020 on (sdhci_regs.sv there), with Linux's sdhci and a few
+		 * lines of glue (sdhci-lowrisc.c there): build-dtb.sh SD=lowrisc-sdhci. One node or the other.
+		 */
+		mmc0: mmc@40008100 {
+			compatible = "lowrisc,sdhci";
+			reg = <0x0 0x40008100 0x0 0x100>;
+			bus-width = <4>;
+			broken-cd;
+			interrupt-parent = <&plic>;
+			interrupts = <4>;
+		};
+#else
 		mmc0: mmc@40008000 {
 			compatible = "lowrisc-mmc";
 			reg = <0x0 0x40008000 0x0 0x5000>;	/* (above the buffer are the display's registers) */
@@ -203,6 +219,7 @@
 			interrupt-parent = <&plic>;
 			interrupts = <4>;
 		};
+#endif
 
 #endif
 #ifdef LOWRISC_VIDEO
