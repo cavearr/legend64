@@ -99,7 +99,12 @@
 
 	memory@80000000 {
 		device_type = "memory";
+#ifdef LOWRISC_FB
+		/* (the last 8 MiB are the display's frame buffer, which is not behind the cache: not Linux's) */
+		reg = <0x0 0x80000000 0x0 0x3f800000>;
+#else
 		reg = <0x0 0x80000000 0x0 0x40000000>;	/* 1 GiB */
+#endif
 	};
 
 	/* a reboot is a reload of the FPGA from its flash: everything starts cold */
@@ -225,7 +230,7 @@
 #ifdef LOWRISC_VIDEO
 		/*
 		 * lowRISC's text display on the HDMI connector (lowrisc-chip fpga/board/vc707: video_periph.sv),
-		 * 128 columns by 32 rows, with its console driver (lowrisc_con.c there): the text at 0x4000_4000,
+		 * 120 columns by 45 rows (1920 x 1080 from bitstream 00003023 on), with its console driver (lowrisc_con.c there): the text at 0x4000_4000,
 		 * the registers at 0x4000_e000. "console=tty0" on the command line puts the kernel's messages on it.
 		 */
 		display@40004000 {
@@ -236,13 +241,14 @@
 #endif
 #ifdef LOWRISC_FB
 		/*
-		 * The same display's graphics (lowrisc_fb.c there): a frame buffer of 1024 x 768 bytes at
-		 * 0x4010_0000, a pixel each, 256 colours; the display's registers at 0x4000_e000. In place of
+		 * The same display's graphics (lowrisc_fb.c there): a frame buffer of 1920 x 1080 pixels of 32
+		 * bits at 0x4080_0000 (from bitstream 00003024 on, where it is the last 8 MiB of the main memory, kept
+		 * from Linux above; 00003023 had 1920 x 1080 bytes at 0x4020_0000, and before 1024 x 768 at 0x4010_0000); the display's registers at 0x4000_e000. In place of
 		 * the text console's node: the frame buffer console writes the kernel's messages ("console=tty0").
 		 */
-		framebuffer@40100000 {
+		framebuffer@40800000 {
 			compatible = "lowrisc-fb";
-			reg = <0x0 0x40100000 0x0 0xc0000>, <0x0 0x4000e000 0x0 0x1000>;
+			reg = <0x0 0x40800000 0x0 0x800000>, <0x0 0x4000e000 0x0 0x1000>;
 		};
 
 #endif
