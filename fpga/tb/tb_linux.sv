@@ -25,7 +25,9 @@ module tb #(
     parameter bit DUAL_ISSUE = 1'b0,  // -GDUAL_ISSUE=1: the dual-issue core
     parameter bit LATE_ALU   = 1'b1,
     parameter bit LINKED_MEM = 1'b1,
-    parameter bit RVV        = 1'b0
+    parameter bit RVV        = 1'b0,
+    parameter bit BITMANIP   = 1'b0,
+    parameter bit BM_FAST    = 1'b0
 );
   logic clk = 0, rst = 1;
   always #10 clk = ~clk;
@@ -42,7 +44,7 @@ module tb #(
   localparam int unsigned SIM_CLK_HZ = 50_000_000;
   localparam int unsigned SIM_BAUD   = 115_200;      // as on the board: transmit timing matters to the driver
   legend64_soc #(.CLK_HZ(SIM_CLK_HZ), .BAUD(SIM_BAUD), .BUILD_ID(32'h51a0_0003),
-                .DUAL_ISSUE(DUAL_ISSUE), .LATE_ALU(LATE_ALU), .LINKED_MEM(LINKED_MEM), .BOOT_HEX("build/fpga/boot_linuxsim.hex"), .RVV(RVV)) dut (
+                .DUAL_ISSUE(DUAL_ISSUE), .LATE_ALU(LATE_ALU), .LINKED_MEM(LINKED_MEM), .BOOT_HEX("build/fpga/boot_linuxsim.hex"), .RVV(RVV), .BITMANIP(BITMANIP), .BM_FAST(BM_FAST)) dut (
       .clk, .rst, .ddr_ready(1'b1), .ddr_soft(1'b0),
       .dcsr_req(), .dcsr_we(), .dcsr_addr(), .dcsr_wdata(), .dcsr_ack(1'b0), .dcsr_rdata(32'h0),
       .mem_req, .mem_we, .mem_addr, .mem_wdata, .mem_ack, .mem_rdata,

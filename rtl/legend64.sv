@@ -143,6 +143,14 @@ module legend64 #(
     // data port (dmem2_*, see "linked access" below). 0: one memory access per pair.
     parameter bit          LINKED_MEM = 1'b1,
     parameter bit          RVV = 1'b1,          // the vector extension
+    // Zba, Zbb, Zbs, Zbc, Zicond, Zcb and the scalar cryptography Zbkb, Zbkc, Zbkx, Zknd, Zkne, Zknh
+    // (legend64_bm.sv; Zcb in legend64_rvc.sv). They are instructions of the first of a pair only: the
+    // quick ones in one cycle beside the ALU, the counts and carry-less multiplies in a multiply's cycles.
+    parameter bit          BITMANIP = 1'b0,
+    // With BITMANIP: 1 makes the quick ones from the operands as they come (one cycle, and their logic beside
+    // the ALU's on the way to M: 0.9 ns more than the core has at 100 MHz). 0 makes them from the operand
+    // registers too, in two cycles.
+    parameter bit          BM_FAST = 1'b0,
     parameter int          VLEN = 128           // bits in a vector register: a power of two, at least 128
 ) (
     input  logic        clk,
@@ -368,7 +376,13 @@ module legend64 #(
   assign is_mul    = is_muldiv && !f3[2];
   assign is_div    = is_muldiv && f3[2];
   assign is_w      = op_op32 || op_opimm32;
-  assign is_alu    = (op_op || op_op32) && !is_muldiv || op_opimm || op_opimm32;
+  // the bit-manipulation instructions (BITMANIP): is_bmf made in this cycle, is_bms in a multiply's cycles
+  // from the operand registers bm_a and bm_b
+  logic        is_bmf, is_bms, bm_fast, bm_slow;
+  logic [63:0] bmf_out, bms_out, bm_a, bm_b;
+  assign is_bmf    = BITMANIP && bm_fast;
+  assign is_bms    = BITMANIP && bm_slow;
+  assign is_alu    = ((op_op || op_op32) && !is_muldiv || op_opimm || op_opimm32) && !is_bmf && !is_bms;
 
   logic is_csr, is_ecall, is_ebreak, is_mret, is_sret, is_wfi, is_sfence, is_lr, is_sc, is_amo_rmw;
   assign is_csr     = op_system && f3[1:0] != 2'b00;
@@ -504,6 +518,12 @@ module legend64 #(
     endcase
   end
   assign alu_out = is_w ? {{32{alu_raw[31]}}, alu_raw[31:0]} : alu_raw;
+  generate if (BITMANIP) begin : g_bm
+    legend64_bm u_bm (.ir, .a(BM_FAST ? rs1v : bm_a), .b(BM_FAST ? rs2v : bm_b), .fast(bm_fast), .fast_out(bmf_out),
+                      .aq(bm_a), .bq(bm_b), .slow(bm_slow), .slow_out(bms_out));
+  end else begin : g_nobm
+    assign bm_fast = 1'b0; assign bm_slow = 1'b0; assign bmf_out = '0; assign bms_out = '0;
+  end endgenerate
 
   // ------------------------------------------------------------------ X: control flow
   logic br_eq, br_lt, br_ltu, br_taken;
@@ -741,6 +761,7 @@ module legend64 #(
       if (op_op32) legal = (f7 == 7'b0 && (f3 == 3'b000 || f3 == 3'b001 || f3 == 3'b101)) ||
                            (f7 == 7'b0100000 && (f3 == 3'b000 || f3 == 3'b101)) ||
                            (f7 == 7'b0000001 && (f3 == 3'b000 || f3[2]));
+      if (is_bmf || is_bms) legal = 1'b1;
       if (op_miscmem) legal = f3 == 3'b000 || f3 == 3'b001;
       if (op_system) begin
         if (is_csr)         legal = csr_legal;
@@ -944,7 +965,7 @@ module legend64 #(
   assign dmem_be    = !dmem_we ? 8'h00 : b_msel ? b_mask << b_ea[2:0] : v_busy ? v_mem_be : st_mask << ea[2:0];
 
   logic x_single, x_refetch;
-  assign x_single  = op_lui || op_auipc || op_jal || op_jalr || op_branch || is_alu || op_miscmem || op_system;
+  assign x_single  = op_lui || op_auipc || op_jal || op_jalr || op_branch || is_alu || (BM_FAST && is_bmf) || op_miscmem || op_system;
   assign fpu_start = x_exec && x_state == X_IDLE && !x_trap && fp_any && x_ok;
   assign v_start   = x_exec && x_state == X_IDLE && !x_trap && is_v && x_ok && !fpu_busy;
   // x_done in two halves. Only an instruction that does not use the data port can redirect or
@@ -1108,7 +1129,7 @@ module legend64 #(
   assign b_wen  = b_rd != 5'd0 && !(b_branch || b_store);
   assign b_use1 = !(b_lui || b_auipc || b_jal);
   assign b_use2 = b_op || b_op32 || b_branch || b_store;
-  assign a_kind = x_ok && (op_lui || op_auipc || op_jal || op_jalr || op_branch || op_load || op_store || is_alu || is_mul);
+  assign a_kind = x_ok && (op_lui || op_auipc || op_jal || op_jalr || op_branch || op_load || op_store || is_alu || is_mul || is_bmf || is_bms);
   assign a_ctl  = op_jal || op_jalr || op_branch;
   assign a_mem  = op_load || op_store;
   // Late ALU. B reads what A writes (dep_a*), or a value still being made in M (b_k*): those
@@ -1221,7 +1242,9 @@ module legend64 #(
     x_fwen = (op_loadfp || (fp_any && !fp_dest_int) || (is_v && v_fwen));
     x_wen  = rd != 5'd0 && !x_fwen && !(op_branch || op_store || op_storefp || op_miscmem ||
                                         (op_system && !is_csr) || (is_v && !v_xwen));
-    if (x_state == X_MUL)          x_val = op_op32 ? {{32{mul_p[31]}}, mul_p[31:0]} : f3[1:0] == 2'b00 ? mul_p[63:0] : mul_p[127:64];
+    if (x_state == X_MUL && is_bms) x_val = bms_out;
+    else if (x_state == X_MUL && is_bmf) x_val = bmf_out;
+    else if (x_state == X_MUL)     x_val = op_op32 ? {{32{mul_p[31]}}, mul_p[31:0]} : f3[1:0] == 2'b00 ? mul_p[63:0] : mul_p[127:64];
     else if (x_state == X_DIV)     x_val = op_op32 ? {{32{div_result[31]}}, div_result[31:0]} : div_result;
     else if (x_state == X_AMO_ST)  x_val = amo_a;
     else if (fp_any)               x_val = fpu_result;
@@ -1231,6 +1254,7 @@ module legend64 #(
     else if (op_lui)               x_val = imm_u;
     else if (op_auipc)             x_val = ir_pc + imm_u;
     else if (op_jal || op_jalr)    x_val = pc_next;
+    else if (is_bmf)               x_val = bmf_out;
     else                           x_val = alu_out;
   end
 
@@ -1372,7 +1396,7 @@ module legend64 #(
   logic [3:0]  e2_need;
   assign w2  = e_len == 2'd2 ? win_data[63:32] : win_data[47:16];
   assign w2f = e_len == 2'd2 ? win_flt[3:2] : win_flt[2:1];
-  legend64_rvc u_rvc2 (.c(w2[15:0]), .x(e2_rvc_x), .illegal(e2_rvc_ill));
+  legend64_rvc #(.ZCB(BITMANIP)) u_rvc2 (.c(w2[15:0]), .x(e2_rvc_x), .illegal(e2_rvc_ill));
   assign e2_c     = w2[1:0] != 2'b11;
   assign e2_fault = w2f[0] || (!e2_c && w2f[1]);
   assign e2_need  = {2'b0, e_len} + (e2_c ? 4'd1 : 4'd2);
@@ -1394,7 +1418,7 @@ module legend64 #(
   assign pc_p6 = buf_pc + 64'd6;
   assign pc_p8 = buf_pc + 64'd8;
 
-  legend64_rvc u_rvc (.c(win_data[15:0]), .x(e_rvc_x), .illegal(e_rvc_ill));
+  legend64_rvc #(.ZCB(BITMANIP)) u_rvc (.c(win_data[15:0]), .x(e_rvc_x), .illegal(e_rvc_ill));
 
   assign e_c    = win_data[1:0] != 2'b11;
   assign e_flt  = win_flt[0] ? 2'd1 : (!e_c && win_flt[1]) ? 2'd2 : 2'd0;
@@ -1512,6 +1536,11 @@ module legend64 #(
   // A redirect from D waits a cycle too: the address issued is f_pc, a register, and the word
   // that has just arrived decides only what is loaded into registers.
   assign issue_va     = f_pc;
+  // The address after a fetch, made from registers alone and kept apart: Vivado otherwise folds the choice
+  // between it and a redirect's target (fetch_va, which comes late out of X) into the adder, and the whole
+  // carry chain then follows the redirect.
+  (* keep = "true" *) logic [63:0] f_pc_inc;
+  assign f_pc_inc     = DUAL_ISSUE ? {issue_va[63:1], 1'b0} + {60'b0, f_n, 1'b0} : {issue_va[63:2], 2'b00} + 64'd4;
   assign fetch_va     = l_mis ? l_alt : x_redirect ? (x_trap ? trap_target : x_npc) : d_redirect ? e_pnpc : f_pc;
   assign cnt_next     = win_cnt - (e_take ? {1'b0, e_len} : 3'd0);
   assign slot_free    = !pend_fetch || pend_fault || imem_rvalid;
@@ -1659,10 +1688,10 @@ module legend64 #(
         pend_fetch <= 1'b1; pend_kill <= 1'b0; pend_fault <= fault_issue;
         if (DUAL_ISSUE) begin
           pend_n <= f_n;
-          f_pc   <= {issue_va[63:1], 1'b0} + {60'b0, f_n, 1'b0};
+          f_pc   <= f_pc_inc;
         end else begin
           pend_skip <= issue_va[1];
-          f_pc <= {issue_va[63:2], 2'b00} + 64'd4;
+          f_pc <= f_pc_inc;
         end
       end else begin
         if (pend_fault || imem_rvalid) begin pend_fetch <= 1'b0; pend_kill <= 1'b0; pend_fault <= 1'b0; end
@@ -1831,6 +1860,10 @@ module legend64 #(
             x_state <= MUL_INREG ? X_MULA : X_MUL;      // the product is registered below
             mul_a   <= {mul_sa, rs1v};
             mul_b   <= {mul_sb, rs2v};
+          end else if (is_bms || (is_bmf && !BM_FAST)) begin
+            x_state <= is_bms ? X_MULA : X_MUL;         // the operands in registers, then the result from them
+            bm_a    <= rs1v;
+            bm_b    <= rs2v;
           end else if (is_div) begin
             x_state   <= X_DIV;
             div_cnt   <= 7'd64;

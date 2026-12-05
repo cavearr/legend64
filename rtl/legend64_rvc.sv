@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // legend64_rvc: expands a 16-bit RV64C instruction into its 32-bit equivalent.
 // Reserved and illegal encodings set `illegal`; the caller then traps with the 16 raw bits.
-module legend64_rvc (
+// ZCB: the code-size instructions of Zcb as well (byte and halfword loads and stores, the extensions, c.not, c.mul);
+// four of them expand to Zbb's and Zba's, so the core must have those (BITMANIP).
+module legend64_rvc #(parameter bit ZCB = 1'b0) (
     input  logic [15:0] c,
     output logic [31:0] x,
     output logic        illegal
@@ -58,6 +60,16 @@ module legend64_rvc (
       5'b00_001: x = i_type(ld_off, rdp, 3'b011, rs2p, OP_LOADFP);                  // c.fld
       5'b00_010: x = i_type(lw_off, rdp, 3'b010, rs2p, OP_LOAD);                    // c.lw
       5'b00_011: x = i_type(ld_off, rdp, 3'b011, rs2p, OP_LOAD);                    // c.ld
+      5'b00_100: begin                                                              // Zcb
+        illegal = !ZCB;
+        unique case (c[12:10])
+          3'b000: x = i_type({10'b0, c[5], c[6]}, rdp, 3'b100, rs2p, OP_LOAD);      // c.lbu
+          3'b001: x = i_type({10'b0, c[5], 1'b0}, rdp, c[6] ? 3'b001 : 3'b101, rs2p, OP_LOAD);   // c.lh, c.lhu
+          3'b010: x = s_type({10'b0, c[5], c[6]}, rs2p, rdp, 3'b000, OP_STORE);     // c.sb
+          3'b011: begin x = s_type({10'b0, c[5], 1'b0}, rs2p, rdp, 3'b001, OP_STORE); illegal = !ZCB || c[6]; end   // c.sh
+          default: illegal = 1'b1;
+        endcase
+      end
       5'b00_101: x = s_type(ld_off, rs2p, rdp, 3'b011, OP_STOREFP);                 // c.fsd
       5'b00_110: x = s_type(lw_off, rs2p, rdp, 3'b010, OP_STORE);                   // c.sw
       5'b00_111: x = s_type(ld_off, rs2p, rdp, 3'b011, OP_STORE);                   // c.sd
@@ -83,7 +95,19 @@ module legend64_rvc (
               3'b011: x = r_type(7'b0000000, rs2p, rdp, 3'b111, rdp, OP_OP);        // c.and
               3'b100: x = r_type(7'b0100000, rs2p, rdp, 3'b000, rdp, OP_OP32);      // c.subw
               3'b101: x = r_type(7'b0000000, rs2p, rdp, 3'b000, rdp, OP_OP32);      // c.addw
-              default: illegal = 1'b1;
+              3'b110: begin x = r_type(7'b0000001, rs2p, rdp, 3'b000, rdp, OP_OP); illegal = !ZCB; end   // c.mul
+              default: begin                                                        // Zcb's one-operand instructions
+                illegal = !ZCB;
+                unique case (c[4:2])
+                  3'b000: x = i_type(12'h0ff, rdp, 3'b111, rdp, OP_IMM);            // c.zext.b: andi
+                  3'b001: x = i_type(12'h604, rdp, 3'b001, rdp, OP_IMM);            // c.sext.b
+                  3'b010: x = r_type(7'b0000100, 5'd0, rdp, 3'b100, rdp, OP_OP32);  // c.zext.h
+                  3'b011: x = i_type(12'h605, rdp, 3'b001, rdp, OP_IMM);            // c.sext.h
+                  3'b100: x = r_type(7'b0000100, 5'd0, rdp, 3'b000, rdp, OP_OP32);  // c.zext.w: add.uw
+                  3'b101: x = i_type(12'hfff, rdp, 3'b100, rdp, OP_IMM);            // c.not: xori
+                  default: illegal = 1'b1;
+                endcase
+              end
             endcase
           end
         endcase

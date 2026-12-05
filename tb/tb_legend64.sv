@@ -11,7 +11,9 @@
 module tb #(
     parameter bit DUAL_ISSUE = 1'b0,
     parameter bit LATE_ALU   = 1'b1,
-    parameter bit LINKED_MEM = 1'b1
+    parameter bit LINKED_MEM = 1'b1,
+    parameter bit BITMANIP   = 1'b0,
+    parameter bit BM_FAST    = 1'b0
 );
   logic clk = 0, rst_n = 0;
   always #5 clk = ~clk;
@@ -38,7 +40,7 @@ module tb #(
   logic        sext = 0;
   logic [31:0] sext_cnt = 0;
 
-  legend64 #(.DUAL_ISSUE(DUAL_ISSUE), .LATE_ALU(LATE_ALU), .LINKED_MEM(LINKED_MEM)) uut (
+  legend64 #(.DUAL_ISSUE(DUAL_ISSUE), .LATE_ALU(LATE_ALU), .LINKED_MEM(LINKED_MEM), .BITMANIP(BITMANIP), .BM_FAST(BM_FAST)) uut (
       .clk, .rst_n,
       .imem_req, .imem_addr, .imem_gnt, .imem_rvalid, .imem_rdata, .imem_short,
       .dmem_req, .dmem_we, .dmem_addr, .dmem_wdata, .dmem_be, .dmem_gnt, .dmem_rvalid, .dmem_rdata,
