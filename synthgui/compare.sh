@@ -11,7 +11,7 @@ DEFS=$(for a in "$@"; do case $a in -D*) echo "$a";; esac; done)
 PLUS=$(for a in "$@"; do case $a in +*) echo "$a";; esac; done)
 V=tools/verilator/bin/verilator
 W="-Wno-fatal -Wno-lint -Wno-style -Wno-TIMESCALEMOD -Wno-PINMISSING -Wno-MULTIDRIVEN -Wno-UNOPTFLAT"
-R="fpga/rtl/legend64_soc.sv fpga/rtl/legend_cache.sv fpga/rtl/legend_ram.sv fpga/rtl/legend_uart16550.sv fpga/rtl/legend_plic.sv fpga/rtl/legend_eth.sv fpga/rtl/legend_flash.sv rtl/legend64.sv rtl/legend64_rvc.sv rtl/legend64_fpu.sv"
+R="fpga/rtl/legend64_soc.sv fpga/rtl/legend_cache.sv fpga/rtl/legend_ram.sv fpga/rtl/legend_uart16550.sv fpga/rtl/legend_plic.sv fpga/rtl/legend_eth.sv fpga/rtl/legend_mdio.sv fpga/rtl/legend_flash.sv rtl/legend64.sv rtl/legend64_rvc.sv rtl/legend64_fpu.sv"
 XC7=${SYNTHGUI:-$HOME/synthgui}/xc7
 python3 -c "
 import re, sys

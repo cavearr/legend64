@@ -56,6 +56,7 @@ sources = [
     '../fpga/rtl/legend_ram.sv', '../fpga/rtl/legend_cache.sv', '../fpga/rtl/litedram_line_adapter.sv',
     '../fpga/rtl/legend64_soc.sv', '../fpga/rtl/legend_sgmii.sv', '../fpga/rtl/legend64_vc707.sv',
     '../fpga/rtl/legend_flash.sv',                  # legend_reconfig.sv (ICAPE2) is left out: RECONFIG=0 below
+    '../fpga/rtl/legend_mdio.sv', '../fpga/rtl/legend_sd.sv', '../fpga/rtl/legend_sd_cmd0.sv', '../fpga/litesdcard/litesdcard_core.v',
 
     '../build/synthgui/' + ('litedram_core_open_%s.v' % args.out if args.litedram else 'litedram_core_open.v'),   # written below
     eth + '/liteeth_sgmii_phy.v', eth + '/eth_mac_1g.sv', eth + '/axis_gmii_rx.sv', '../fpga/third_party/verilog-ethernet/axis_gmii_tx.sv',   # corrected copy: see build.tcl
@@ -169,10 +170,11 @@ for line in open(ref_xdc):
     elif line.startswith('set_property') and '[current_design]' in line:
         out.append(line)
 
-# the switches and the flash, which that project does not use: from this repository's Vivado constraints
+# the switches, the flash, the PHY's management pins and the SD slot, which that project does not use: from this
+# repository's Vivado constraints (every top-level port must have a pin: the mapper checks)
 out.append('')
 for line in open(os.path.join(legend, 'fpga', 'legend64_vc707.xdc')):
-    m = re.match(r'set_property -dict \{PACKAGE_PIN (\S+) IOSTANDARD (\S+)\} \[get_ports \{?((GPIO_DIP_SW|GPIO_SW|bpi_addr|bpi_dq)\[\d+\]|bpi_[a-z]+_n)\}?\]', line)
+    m = re.match(r'\s*set_property -dict \{PACKAGE_PIN (\S+) IOSTANDARD (\S+)\} \[get_ports \{?((GPIO_DIP_SW|GPIO_SW|bpi_addr|bpi_dq|sdio_dat)\[\d+\]|bpi_[a-z]+_n|phy_mdc|phy_mdio|sdio_clk|sdio_cmd|sdio_det)\}?\]', line)
     if m:
         out.append('set_property LOC %s [get_ports {%s}]' % (m.group(1), m.group(3)))
         out.append('set_property IOSTANDARD %s [get_ports {%s}]' % (m.group(2), m.group(3)))
