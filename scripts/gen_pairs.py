@@ -10,7 +10,7 @@ compresses what it can, which mixes 16- and 32-bit instructions at every alignme
 checks nothing itself: it is run in lockstep with QEMU (scripts/pairs_legend64.sh), which compares
 every register write.
 """
-import random, sys
+import os, random, sys
 rng = random.Random(int(sys.argv[1]))
 n_items = int(sys.argv[2]) if len(sys.argv) > 2 else 3000
 W = ["a0", "a1", "a2", "a3", "a4", "a5", "t0", "t1", "t2", "t3"]   # working registers
@@ -18,7 +18,40 @@ BASES = ["s0", "s1"]
 label = 0
 def reg(): return rng.choice(W)
 def src(): return rng.choice(W + ["zero"]) if rng.random() < 0.05 else reg()
+# ZB=1 in the environment: the bit-manipulation instructions too (Zba, Zbb, Zbs, Zbc, Zicond), a third of the ALU operations
+ZB = bool(os.environ.get("ZB"))
+def zb():
+    k = rng.random()
+    if k < 0.6:
+        op = rng.choice(["sh1add", "sh2add", "sh3add", "add.uw", "sh1add.uw", "sh2add.uw", "sh3add.uw", "andn", "orn", "xnor",
+                         "min", "minu", "max", "maxu", "rol", "ror", "rolw", "rorw", "bset", "bclr", "binv", "bext",
+                         "clmul", "clmulh", "clmulr", "czero.eqz", "czero.nez"])
+        return f"{op} {reg()}, {src()}, {src()}"
+    if k < 0.8:
+        op = rng.choice(["clz", "ctz", "cpop", "clzw", "ctzw", "cpopw", "sext.b", "sext.h", "zext.h", "orc.b", "rev8"])
+        return f"{op} {reg()}, {src()}"
+    if k < 0.9:
+        op = rng.choice(["rori", "bseti", "bclri", "binvi", "bexti", "slli.uw", "roriw"])
+        return f"{op} {reg()}, {src()}, {rng.randint(0, 31 if op == 'roriw' else 63)}"
+    return zk()
+# the scalar cryptography (Zbkb, Zbkx, Zknd, Zkne, Zknh) and Zcb's own forms (C8: the registers a compressed form can name)
+C8 = ["a0", "a1", "a2", "a3", "a4", "a5"]
+def zk():
+    k = rng.random()
+    if k < 0.3:
+        op = rng.choice(["pack", "packh", "packw", "xperm4", "xperm8", "aes64es", "aes64esm", "aes64ds", "aes64dsm", "aes64ks2"])
+        return f"{op} {reg()}, {src()}, {src()}"
+    if k < 0.6:
+        op = rng.choice(["brev8", "aes64im", "sha256sig0", "sha256sig1", "sha256sum0", "sha256sum1",
+                         "sha512sig0", "sha512sig1", "sha512sum0", "sha512sum1"])
+        return f"{op} {reg()}, {src()}"
+    if k < 0.7: return f"aes64ks1i {reg()}, {src()}, {rng.randint(0, 10)}"
+    if k < 0.85: return f"{rng.choice(['c.zext.b', 'c.sext.b', 'c.zext.h', 'c.sext.h', 'c.zext.w', 'c.not'])} {rng.choice(C8)}"
+    if k < 0.9: return f"c.mul {rng.choice(C8)}, {rng.choice(C8)}"
+    op = rng.choice(["c.lbu", "c.lhu", "c.lh", "c.sb", "c.sh"])
+    return f"{op} {rng.choice(C8)}, {rng.choice([0, 2] if op in ('c.lhu', 'c.lh', 'c.sh') else [0, 1, 2, 3])}({rng.choice(BASES)})"
 def alu():
+    if ZB and rng.random() < 0.33: return zb()
     k = rng.random()
     if k < 0.45:
         op = rng.choice(["add", "sub", "xor", "or", "and", "sll", "srl", "sra", "slt", "sltu", "addw", "subw", "sllw", "srlw", "sraw"])

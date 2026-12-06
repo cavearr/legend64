@@ -15,6 +15,7 @@
 #   PHY=1                                    the Ethernet PHY on the MAC's MDIO (a bitstream that has it)
 #   SD_HZ=12500000                           with SD=1: the card's fastest clock, default 25000000
 #   RVV=1                                    the core has the vector extension ("v" in the ISA strings)
+#   ZB=1                                     the core has BITMANIP (Zba, Zbb, Zbs, Zbc, Zicond, Zcb, Zbk*, Zkn*)
 # The initramfs variant records the exact initramfs size, so rerun this after
 # build-initramfs.sh.
 set -euo pipefail
@@ -28,6 +29,7 @@ BOOTARGS_INITRAMFS=${BOOTARGS_INITRAMFS:-console=ttyS0,115200 earlycon rdinit=/i
 dts=$here/dts/legend64-vc707.dts
 if [ "${SD:-0}" = 1 ]; then CPP="$CPP -DLEGEND_SD"; elif [ "${SD:-0}" = lowrisc ]; then CPP="$CPP -DLOWRISC_SD"; elif [ "${SD:-0}" = lowrisc-sdhci ]; then CPP="$CPP -DLOWRISC_SD -DLOWRISC_SDHCI"; fi
 [ "${PHY:-0}" = 1 ] && CPP="$CPP -DLEGEND_PHY"
+[ "${ZB:-0}" = 1 ] && CPP="$CPP -DZB"
 [ "${VIDEO:-0}" = lowrisc ] && CPP="$CPP -DLOWRISC_VIDEO"
 [ "${VIDEO:-0}" = lowrisc-fb ] && CPP="$CPP -DLOWRISC_FB"
 [ "${SD:-0}" != 0 ] && [ -n "${SD_HZ:-}" ] && CPP="$CPP -DLEGEND_SD_HZ=$SD_HZ"

@@ -28,6 +28,8 @@ module legend64_soc #(
     parameter bit          MEM_SYNC = 1'b0,            // the memory controller runs on clk (see legend_cache)
     parameter bit          RVV = 1'b0,                 // the core has the vector extension (rtl/legend64_vec.sv)
     parameter int          VLEN = 128,
+    parameter bit          BITMANIP = 1'b1,            // the core has Zba, Zbb, Zbs, Zbc, Zicond, Zcb and Zbk*/Zkn* (rtl/legend64_bm.sv)
+    parameter bit          BM_FAST = 1'b0,             // with BITMANIP: the quick ones in one cycle (see legend64)
     parameter bit          DUAL_ISSUE = 1'b0,          // the core takes two instructions a cycle (see legend64)
     parameter bit          LATE_ALU   = 1'b1,          // with DUAL_ISSUE: see legend64
     parameter bit          LINKED_MEM = 1'b1,           // with DUAL_ISSUE: two accesses to one cache line together
@@ -143,7 +145,7 @@ module legend64_soc #(
   end
 
   legend64 #(.RESET_PC(64'h0000_0000_0001_0000), .TLB_ENTRIES(TLB_ENTRIES), .DUAL_ISSUE(DUAL_ISSUE),
-             .LATE_ALU(LATE_ALU), .LINKED_MEM(LINKED_MEM), .RVV(RVV), .VLEN(VLEN)) u_core (
+             .LATE_ALU(LATE_ALU), .LINKED_MEM(LINKED_MEM), .RVV(RVV), .VLEN(VLEN), .BITMANIP(BITMANIP), .BM_FAST(BM_FAST)) u_core (
       .clk, .rst_n(core_rst_n),
       .imem_req, .imem_addr, .imem_gnt, .imem_rvalid, .imem_rdata, .imem_short,
       .dmem_req, .dmem_we, .dmem_addr, .dmem_wdata, .dmem_be, .dmem_gnt, .dmem_rvalid, .dmem_rdata,

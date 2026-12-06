@@ -19,7 +19,7 @@ set eth $root/third_party/synthgui/projects/vc707_ethmin-src
 # From the environment, for a build from a worktree or for another clock: the Ethernet sources' directory
 # (LEGEND_ETH), a LiteDRAM core generated for the clock (LEGEND_LITEDRAM, default fpga/litedram/build), the boot
 # monitor built against it (LEGEND_BOOT_HEX), DUAL_ISSUE (LEGEND_DUAL, default 0) and the SD card slot
-# (LEGEND_SD, default 1; 0 builds without it).
+# (LEGEND_SD, default 1; 0 builds without it), and the bit-manipulation instructions (LEGEND_BITMANIP, default 1).
 if {[info exists ::env(LEGEND_ETH)]} {set eth $::env(LEGEND_ETH)}
 set ldir $root/fpga/litedram/build
 if {[info exists ::env(LEGEND_LITEDRAM)]} {set ldir $::env(LEGEND_LITEDRAM)}
@@ -27,6 +27,8 @@ set boothex $root/build/fpga/boot.hex
 if {[info exists ::env(LEGEND_BOOT_HEX)]} {set boothex $::env(LEGEND_BOOT_HEX)}
 set dual 0
 if {[info exists ::env(LEGEND_DUAL)]} {set dual $::env(LEGEND_DUAL)}
+set bitmanip 1
+if {[info exists ::env(LEGEND_BITMANIP)]} {set bitmanip $::env(LEGEND_BITMANIP)}
 set sdcard 1
 if {[info exists ::env(LEGEND_SD)]} {set sdcard $::env(LEGEND_SD)}
 # (the MAC's transmit side is this repository's corrected copy: the one there counts the
@@ -56,7 +58,7 @@ set_property PROCESSING_ORDER LATE [get_files legend64_vc707.xdc]
 
 synth_design -top legend64_vc707 -part xc7vx485tffg1761-2 -verilog_define SYNTHESIS \
     -generic LITEDRAM=1'b$litedram -generic SYS_DIV=$sys_div -generic CLK_HZ=$clk_hz -generic BUILD_ID=32'h$build_id \
-    -generic BOOT_HEX=$boothex -generic DUAL_ISSUE=$dual -generic SDCARD=1'b$sdcard -generic SD_DEBUG=1'b[expr {[info exists ::env(LEGEND_SD_DEBUG)] ? $::env(LEGEND_SD_DEBUG) : 0}] -generic CACHE_LINES_LOG2=$cache_log2 -generic TLB_ENTRIES=$tlb_entries -generic TX_IFG=$tx_ifg -generic SYNC_CLK=1'b$sync -generic RVV=1'b$rvv
+    -generic BOOT_HEX=$boothex -generic DUAL_ISSUE=$dual -generic SDCARD=1'b$sdcard -generic SD_DEBUG=1'b[expr {[info exists ::env(LEGEND_SD_DEBUG)] ? $::env(LEGEND_SD_DEBUG) : 0}] -generic CACHE_LINES_LOG2=$cache_log2 -generic TLB_ENTRIES=$tlb_entries -generic TX_IFG=$tx_ifg -generic SYNC_CLK=1'b$sync -generic RVV=1'b$rvv -generic BITMANIP=1'b$bitmanip
 write_checkpoint -force $out/synth.dcp
 report_utilization -file $out/util_synth.rpt
 report_timing_summary -file $out/timing_synth.rpt -max_paths 5

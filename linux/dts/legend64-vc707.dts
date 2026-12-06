@@ -73,18 +73,30 @@
 			compatible = "legend,legend64", "riscv";
 			reg = <0>;
 			status = "okay";
-			/* No Zicntr (no time CSR), Zihpm, Sstc, Zb*, Zicbo*, PMP. V (VLEN 128)
-			 * only in a bitstream built with it: build-dtb.sh RVV=1. */
+			/* No Zicntr (no time CSR), Zihpm, Sstc, Zicbo*, PMP. V (VLEN 128)
+			 * only in a bitstream built with it: build-dtb.sh RVV=1. The bit-manipulation
+			 * and scalar crypto extensions (BITMANIP) with build-dtb.sh ZB=1: an older
+			 * bitstream without them would take the kernel's Zbb code as illegal. */
 #ifdef RVV
 			riscv,isa = "rv64imafdcv_zicsr_zifencei";
 			riscv,isa-base = "rv64i";
 			riscv,isa-extensions = "i", "m", "a", "f", "d", "c", "v",
-					       "zicsr", "zifencei";
+					       "zicsr", "zifencei"
+#ifdef ZB
+					       , "zba", "zbb", "zbs", "zbc", "zicond", "zca", "zcb",
+					       "zbkb", "zbkc", "zbkx", "zknd", "zkne", "zknh"
+#endif
+					       ;
 #else
 			riscv,isa = "rv64imafdc_zicsr_zifencei";
 			riscv,isa-base = "rv64i";
 			riscv,isa-extensions = "i", "m", "a", "f", "d", "c",
-					       "zicsr", "zifencei";
+					       "zicsr", "zifencei"
+#ifdef ZB
+					       , "zba", "zbb", "zbs", "zbc", "zicond", "zca", "zcb",
+					       "zbkb", "zbkc", "zbkx", "zknd", "zkne", "zknh"
+#endif
+					       ;
 #endif
 			mmu-type = "riscv,sv39";
 			clock-frequency = <TIMEBASE_HZ>;

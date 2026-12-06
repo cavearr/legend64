@@ -27,6 +27,8 @@ root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 elf = sys.argv[1]
 base = elf[:-4]
 CPU = "rv64,sv48=off,sv57=off,pmp=off,sstc=off,v=on,vlen=128,elen=64,zba=off,zbb=off,zbc=off,zbs=off,zicbom=off,zicboz=off,zicbop=off,zawrs=off,zfa=off,zihintntl=off,zihintpause=off,svadu=off,svade=on,h=off,zkr=off,zcb=off,smrnmi=off"
+if os.environ.get("ZB"):   # the core has the bit-manipulation instructions (BITMANIP)
+    CPU = CPU.replace("zba=off,zbb=off,zbc=off,zbs=off", "zba=on,zbb=on,zbc=on,zbs=on,zicond=on,zbkb=on,zbkx=on,zknd=on,zkne=on,zknh=on").replace("zcb=off", "zcb=on")
 # QEMU's register log runs to hundreds of megabytes: keep it on the project disk, never in /tmp,
 # and remove it however the comparison ends
 os.makedirs(os.path.join(root, "build/lockstep"), exist_ok=True)
