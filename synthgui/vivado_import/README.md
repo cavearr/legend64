@@ -35,21 +35,30 @@ java -jar lib/rapidwright_dcp2routes.jar $V/route.dcp $V/route.routes       # "<
 ## 3. Make nextpnr's input files
 
 ```
-match.py       $V/place.xml $B/legend64_vc707.json $V/place.match.preplaced
-mkpre.py       $V/place.match.preplaced $B/legend64_vc707.json $V/place.preplaced
+match.py       $V/route.xml $B/legend64_vc707.json $V/route.match.preplaced $B/legend64_vc707.edf
+mkpre.py       $V/route.match.preplaced $B/legend64_vc707.json $V/route.preplaced
 vivroutes2nx.py $V/route.routes tilegrid.json $V/route.vroutes
+ffroutethru.py $V/route.xml $V/route.ffroutethru     # from dcp2xml of route.dcp
 ```
 
 - `match.py` matches Vivado's cells to the netlist's cells by name, allowing for the renaming of registers,
-  LUTRAM halves and phys_opt suffixes. It writes:
+  LUTRAM halves and phys_opt suffixes. Given the EDIF that Vivado read, it first matches registers by the loads
+  they drive. The mapper's EDIF renames a slice of a wide register to `<name>_reg[<n>]` with its own numbering, and
+  a guess from the name alone pinned some registers to a neighbour's bel. Use `route.xml` (from route.dcp), not
+  `place.xml`: Vivado's router reassigns LUT pins, and `lut-pins` needs the final assignment. It writes:
   - `<out>`: one `<cell>\t<site>/<bel>` line per matched cell.
   - `<out base>.routethru`: flip-flops that Vivado feeds through a LUT.
   - `<out base>.lutpins`: Vivado's pin assignment for each LUT, `<cell>\t<site>/<bel>\tI0:A2 I1:A3 ...`.
 
   The side files are named after `<out>`. Give `<out>` a name of its own so that `mkpre.py`'s output is not
   overwritten.
-- `mkpre.py` keeps only the SLICE, RAMB36 and DSP48 places, and only where the bel suits the cell's type. The
-  I/O and clocking are left to nextpnr's packer and the XDC.
+- `mkpre.py` keeps the SLICE, RAMB36 and DSP48 places, only where the bel suits the cell's type, and the global
+  clock buffers, MMCMs and PLLs on Vivado's sites. The I/O and the I/O logic are left to nextpnr's packer and the
+  XDC, which give them the same sites.
+- `ffroutethru.py` lists the main flip-flops that Vivado uses as route-throughs. When a position's output mux is
+  taken, Vivado passes a signal through a flip-flop held transparent: the slice is in latch mode with CLKINV set, and
+  the clock pin is left at its idle 0. It does this for a 5LUT's O5 beside an F7 on AMUX, and for a carry's top sum
+  beside the carry-out on DMUX. Each line is `<site>/<bel>\t<mux input>`.
 - `vivroutes2nx.py` renames the pips to nextpnr's `X<grid_x>Y<grid_y>/<dst>/<src>` form. Vivado's EDIF renames most
   nets, so nextpnr identifies each net by what its route connects, not by its name.
 
@@ -59,11 +68,20 @@ Add these options to the usual nextpnr command line (see `$B/vviv3/nextpnr.sh`),
 (Vivado's route is already free of hold violations):
 
 ```
--o preplaced=$V/place.preplaced -o preplaced-share=1 -o preplaced-why=why.txt -o ff-x-share-5ff=on
+-o preplaced=$V/route.preplaced -o preplaced-share=1 -o preplaced-why=why.txt -o ff-x-share-5ff=on
+-o ff-routethru-ref=$V/route.ffroutethru
 -o vivado-routes=$V/route.vroutes -o vivado-routes-why=vr_why.txt
 -o lut-pins=$V/place.lutpins
 ```
 
+- `ff-routethru-ref` puts a route-through cell (a transparent latch, timed as a wire from D to Q) on each of
+  Vivado's flip-flop route-throughs. Where Vivado passes a carry's top sum through the DFF, the packer ends the
+  chain on the CO pin rather than adding a feed-out stage.
+- With `preplaced-share`, the packer also follows the reference in three places:
+  - An S LUT that Vivado placed outside the carry's position gets a one-input feed-through in that position, not a
+    copy. This leaves the 5LUT free, as in Vivado.
+  - A DI LUT that Vivado placed in the position's 5LUT stays there.
+  - A flip-flop whose X pin is taken, the main FF or the 5FF, may take its D through the position's idle 5LUT.
 - `lut-pins` moves each LUT's logical inputs onto the physical pins Vivado used. Without it, a route that Vivado
   ends on A6 cannot be matched, because the chipdb has no LUT permutation pip into or out of A6.
 - `vivado-routes` binds each Vivado route to the net whose driver and loads it connects. It bridges the

@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-# match.py <opendcp.xml> <netlist.json> <out.preplaced>: Vivado's placement of each cell the netlist also has,
-# as "<cell>\t<site>/<bel>" lines for nextpnr's -o preplaced=
+# match.py <opendcp.xml> <netlist.json> <out.preplaced> [<netlist.edf>]: Vivado's placement of each cell the netlist
+# also has, as "<cell>\t<site>/<bel>" lines for nextpnr's -o preplaced=
+# <netlist.edf>, the EDIF Vivado read, names some registers differently from the JSON (the mapper's EDIF renames a
+# slice of a wide register to "<name>_reg[<n>]" with its own numbering); with it, such a register is matched to the
+# JSON register that drives the same loads, before any guess from the name.
 import json,collections,re,sys
 xml,net,out=sys.argv[1:4]
+edf=sys.argv[4] if len(sys.argv)>4 else None
 j=json.load(open(net)); m=max(j["modules"].values(),key=lambda m:len(m["cells"])); cells=m["cells"]
 # the mapper's names for some registers: a one-bit register "<name>_0" (Vivado "<name>_reg"), and a slice of a
 # wider one "<name>_<w>_b<offset in binary>__<w>__<i>" (Vivado "<name>_reg[<offset + i>]")
@@ -10,10 +14,50 @@ alias={}
 for c in cells:
     mm=re.match(r"(.*)_\d+_b([01]+)__\d+__(\d+)$",c)
     if mm: alias.setdefault(f"{mm.group(1)}_reg[{int(mm.group(2),2)+int(mm.group(3))}]",c)
+# registers by the loads their output drives, in the JSON and in the EDIF; a Vivado name whose register drives the
+# same loads as exactly one JSON register is that register
+sigalias={}
+if edf:
+    users=collections.defaultdict(list)
+    for n,c in cells.items():
+        for pn,bits in c["connections"].items():
+            if c.get("port_directions",{}).get(pn)=="input":
+                for b in bits: users[b].append((n,pn))
+    jsig=collections.defaultdict(list)
+    for n,c in cells.items():
+        if c["type"].startswith("FD") and c["connections"].get("Q"):
+            q=c["connections"]["Q"][0]
+            if not isinstance(q,str) and users[q]: jsig[tuple(sorted(users[q]))].append(n)
+    disp={}; ftype={}; nets=[]; curnet=None; last=None
+    for ln in open(edf):
+        mi=re.search(r'\(instance \(rename (\S+) "([^"]+)"\)',ln) or re.search(r'\(instance ([^\s()]+)',ln)
+        if mi:
+            last=mi.group(1); disp[last]=mi.group(2) if mi.lastindex==2 else last; continue
+        mt=re.search(r'\(cellRef (\w+)',ln)
+        if mt and last and last not in ftype: ftype[last]=mt.group(1); continue
+        if "(net " in ln:
+            curnet=[]; nets.append(curnet); continue
+        mp=re.search(r'\(portRef (\S+?) \(instanceRef (\S+?)\)\)',ln)
+        if mp and curnet is not None: curnet.append((mp.group(2),mp.group(1)))
+    vname_sig=collections.defaultdict(list)
+    for net_ in nets:
+        qs=[i for i,pn in net_ if pn=="Q" and ftype.get(i,"").startswith("FD")]
+        for q in qs:
+            loads=tuple(sorted((disp.get(i,i),pn) for i,pn in net_ if not (i==q and pn=="Q") and pn not in("Q","O","O5","O6")))
+            if loads: vname_sig[disp.get(q,q)].append(loads)
+    amb=set()
+    for vn,sigs in vname_sig.items():
+        js=jsig.get(sigs[0],[])
+        if len(sigs)==1 and len(js)==1:
+            if vn in sigalias and sigalias[vn]!=js[0]: amb.add(vn)
+            sigalias[vn]=js[0]
+    for vn in amb: del sigalias[vn]
+    print("registers matched by their loads:",len(sigalias))
 def cands(n):
     n=re.sub(r"_(rewire|comp)(_\d+)?$","",n)   # phys_opt changed the LUT's inputs; its place still stands
     p=n.split("/"); base=p[-1]
     yield n; yield base
+    if base in sigalias: yield sigalias[base]
     flat="_".join(p)
     yield flat
     f2=re.sub(r"_reg\[(\d+)\]$",r"_\1",flat); yield f2
